@@ -130,7 +130,7 @@ def plot_stacks(img_blue, img_red, wcs_blue, wcs_red, catalog,
     axb.set_xlabel('Pixel X')
     axb.set_ylabel('Pixel Y')
     axr.set_xlabel('Pixel X')
-    axr.set_ylabel('Pixel Y')
+
     
     axb.set_title('WEAVE blue data (stacked)')
     axr.set_title('WEAVE red data (stacked)')
