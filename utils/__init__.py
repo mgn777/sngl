@@ -1,24 +1,45 @@
 
-import glob as glob
-import os
-import numpy as np
+"""WEAVE IFU cube analysis utilities"""
 
-from matplotlib import gridspec
-import matplotlib.pyplot as plt
+# import warnings
+# warnings.filterwarnings("ignore")
 
-from astropy.nddata import Cutout2D
-from astropy import units as u
-from astropy.coordinates import SkyCoord
-from astropy.wcs import WCS
-from astropy.io import fits
+# # Core scientific libraries
+# import numpy as np
+# import pandas as pd
+# import glob
+# import os
 
-from astropy.io import ascii
-from astropy.convolution import convolve, Gaussian1DKernel
+# # Astropy
+# from astropy.io import fits
+# from astropy.wcs import WCS
+# from astropy.nddata import Cutout2D
+# from astropy import units as u
+# from astropy.coordinates import SkyCoord
+# from astropy.convolution import convolve, Gaussian1DKernel
+# from astropy.modeling.models import Gaussian2D
 
-from astropy.modeling.models import Gaussian2D
+# # Photometry
+# from photutils.aperture import aperture_photometry, CircularAperture
 
-from photutils.aperture import aperture_photometry
-from photutils.aperture import CircularAperture
+# # Plotting
+# import matplotlib.pyplot as plt
+# from matplotlib import gridspec
 
-import warnings
-warnings.filterwarnings("ignore")
+# Import functions from submodules
+from .io import load_fits_cube, load_catalog
+from .processing import process_cube, compute_wavelength_array, compute_aperture_radius_px
+from .extraction import save_spectra_dat, validate_spectra_dat
+from .visualisation import plot_spectra, plot_stacks
+
+__all__ = [
+    'load_fits_cube',
+    'load_catalog',
+    'process_cube',
+    'compute_wavelength_array',
+    'compute_aperture_radius_px',
+    'save_spectra_dat',
+    'validate_spectra_dat',
+    'plot_spectra',
+    'plot_stacks',
+]

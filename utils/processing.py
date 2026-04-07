@@ -1,100 +1,154 @@
-import os
+"""Core processing utilities for WEAVE IFU cube stacking and extraction"""
+
+import warnings
+warnings.filterwarnings("ignore")
+
 import numpy as np
-from astropy.io import fits
-from astropy.wcs import WCS
-from astropy.coordinates import SkyCoord
-from photutils.aperture import aperture_photometry
-from photutils.aperture import CircularAperture
-from photutils.aperture import CircularAnnulus
-from photutils.aperture import aperture_photometry
+
 from astropy.nddata import Cutout2D
 from astropy import units as u
-from astropy.table import Table
+from astropy.coordinates import SkyCoord
 
-
-tab = ascii.read('ls_photoz_sources_rad100as.csv')
-
-
-scred = 'supercubefits/supercube_3120819.fit'
-pathstack = os.path.join('WEAVE_stacks/')
-os.mkdir(pathstack, exist_ok=True)
+# Photometry
+from photutils.aperture import aperture_photometry, CircularAperture
 
 
 
 
-# im_hdu = fits.open(filenames[k])
-# ['aperture_sum']
-with fits.open(scred) as hdul:
-    ext=1
-    im = hdul[ext].data
+
+
+def compute_wavelength_array(header):
+    """Compute wavelength array from FITS header WCS info
     
-    w = WCS(hdul[ext].header)
-
-    sensfunc = hdul[5].data
-wcs = w.dropaxis(2) ## drop the 3rd axis (wavelength...)
-
-hdr = hdul[ext].header
-lam = (np.arange(hdr['NAXIS3']) + hdr['CRPIX3'] - 1) * hdr['CD3_3'] + hdr['CRVAL3']
-
-
-# Make array nlam x nsources
-red_spectra = np.zeros((len(lam),len(tab)))
-
-as_per_px=3600.0*wcs.proj_plane_pixel_scales()[0].value
-
-aprad_px= aprad_as/as_per_px
-
-img_cutout = Cutout2D(im[0,:,:], position=position, size=size, wcs=wcs)
-
-w,h = np.shape(img_cutout.data)
-im_stack_sub = np.zeros((w,h))
-im_stack = np.zeros((w,h))
-fit_stack = np.zeros((w,h))
-
-
-lind_min,lind_max=0,len(lam)-1
-print(lind_min,lind_max)
-
-badl=[]
-
-
-for l in range(lind_min,lind_max):
-    #print('l=%i / %i' %(l,len(lam)))
-    img_cutout = Cutout2D(im[l,:,:], position=position, size=size, wcs=wcs)
+    Uses standard WCS formula: λ = (pixel + CRPIX3 - 1) * CD3_3 + CRVAL3
     
-    im_l = img_cutout.data*sensfunc[l]
-    #im_l =  np.nan_to_num(img_cutout.data*sensfunc[l], copy=True, nan=0.0, posinf=0.0, neginf=0.0)
+    Parameters
+    ----------
+    header : astropy.io.fits.Header
+        FITS header containing NAXIS3, CRPIX3, CD3_3, CRVAL3
     
-    
-    
-    if l+1 not in badl:
-        im_stack = im_stack + im_l
-    else: 
-        print('l=%i is bad...' %l )
-    
-    #lens_pos_px = img_cutout.wcs.world_to_pixel(g1_position)
-    #bkg_pos_px = img_cutout.wcs.world_to_pixel(bkg_position)
+    Returns
+    -------
+    wavelength : ndarray
+        1D wavelength array
+    """
+    wavelength = (np.arange(header['NAXIS3']) + header['CRPIX3'] - 1) * header['CD3_3'] + header['CRVAL3']
+    return wavelength
 
-    # for i in range(0,len(tab)):
-    for i in range(172,173):
-        ra,dec = tab['ra'][i],tab['dec'][i]
-        pos = SkyCoord(ra,dec, unit='deg',frame='icrs')
-        pos_px = img_cutout.wcs.world_to_pixel(pos)
 
-        source_aperture = CircularAperture(pos_px, r=aprad_px)
-        source_phot_table = aperture_photometry(im_l, source_aperture, method='exact')
+def compute_aperture_radius_px(aperture_radius_as, wcs):
+    """Convert aperture radius from arcsec to pixels
+    
+    Parameters
+    ----------
+    aperture_radius_as : float
+        Aperture radius in arcseconds
+    wcs : WCS
+        2D WCS object
+    
+    Returns
+    -------
+    aperture_radius_px : float
+        Aperture radius in pixels
+    """
+    as_per_px = 3600.0 * wcs.proj_plane_pixel_scales()[0].value
+    aperture_radius_px = aperture_radius_as / as_per_px
+    return aperture_radius_px
+
+
+def process_cube(im, sensfunc, position, size, wcs, catalog, aprad_px, 
+                 lam=None, source_indices=None, wavelength_indices=None):
+    """Process IFU cube: simultaneously stack and extract spectra
+    
+    Single pass through wavelengths to create stacked image AND extract spectra
+    for all sources. Much more efficient than separate functions.
+    
+    Parameters
+    ----------
+    im : ndarray
+        3D image data (wavelength, y, x)
+    sensfunc : ndarray
+        1D sensitivity function (one value per wavelength channel)
+    position : SkyCoord
+        Center position for spatial cutout
+    size : Quantity
+        Size of spatial cutout (e.g., 80*u.arcsec)
+    wcs : WCS
+        2D WCS object (wavelength axis already dropped)
+    catalog : pandas.DataFrame
+        Source catalog with 'ra' and 'dec' columns
+    aprad_px : float
+        Aperture radius in pixels
+    lam : ndarray, optional
+        1D wavelength array. If provided, will be trimmed to wavelength_indices
+    source_indices : list, optional
+        List of source indices to extract. If None, extracts all sources
+    wavelength_indices : tuple, optional
+        (min_idx, max_idx) wavelength range. Default: all wavelengths
+    
+    Returns
+    -------
+    im_stack : ndarray
+        2D stacked image
+    cutout_wcs : WCS
+        WCS of the spatial cutout
+    spectra : ndarray
+        2D array (wavelength, source_index) with extracted flux
+    lam_trimmed : ndarray, optional
+        Trimmed wavelength array (only returned if lam is provided)
+    """
+    if wavelength_indices is None:
+        lind_min, lind_max = 0, im.shape[0]
+    else:
+        lind_min, lind_max = wavelength_indices
+    
+    n_wavelengths = lind_max - lind_min
+    n_sources = len(catalog)
+    
+    # Trim wavelength array if provided
+    if lam is not None:
+        lam_trimmed = lam[lind_min:lind_max]
+    
+    # Initialize
+    first_cutout = Cutout2D(im[lind_min, :, :], position=position, size=size, wcs=wcs)
+    height, width = first_cutout.data.shape
+    im_stack = np.zeros((height, width))
+    cutout_wcs = first_cutout.wcs
+    spectra = np.zeros((n_wavelengths, n_sources))
+    
+    # Determine which sources to extract
+    if source_indices is None:
+        sources_to_extract = range(n_sources)
+    elif isinstance(source_indices, (list, tuple)) and len(source_indices) == 2:
+        # Handle range like [0, 153] or (0, 153)
+        sources_to_extract = range(source_indices[0], source_indices[1] + 1)
+    else:
+        sources_to_extract = source_indices
+    
+    # Single loop over wavelengths
+    idx = 0
+    for l in range(lind_min, lind_max):
+        # Create cutout once per wavelength
+        img_cutout = Cutout2D(im[l, :, :], position=position, size=size, wcs=wcs)
+        im_l = img_cutout.data * sensfunc[l]
         
-        # print(source_phot_table['aperture_sum'].value)
-        red_spectra[l,i] =source_phot_table['aperture_sum'][0]
-    
-
-        #Alternative bkg sub instead of annulus
-        #A_f[l] = A_phot_table['aperture_sum'].value -  bkg_phot_table['aperture_sum'].value
+        # Stack
+        im_stack += im_l
         
-lam_red = lam
-
-print('Done')
-
-newheader = img_cutout.wcs.to_header()
-newhdu = fits.PrimaryHDU(im_stack, header=newheader)
-newhdu.writeto('WEAVE_stacks/WEAVE_stack_red.fits',overwrite=True)
+        # Extract spectra for selected sources
+        for i in sources_to_extract:
+            if i < n_sources:  # Safety check
+                ra, dec = catalog['ra'].iloc[i], catalog['dec'].iloc[i]
+                src_pos = SkyCoord(ra, dec, unit='deg', frame='icrs')
+                pos_px = img_cutout.wcs.world_to_pixel(src_pos)
+                
+                source_aperture = CircularAperture(pos_px, r=aprad_px)
+                source_phot_table = aperture_photometry(im_l, source_aperture, method='exact')
+                spectra[idx, i] = source_phot_table['aperture_sum'][0]
+        
+        idx += 1
+    
+    if lam is not None:
+        return im_stack, cutout_wcs, spectra, lam_trimmed
+    else:
+        return im_stack, cutout_wcs, spectra

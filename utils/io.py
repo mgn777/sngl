@@ -1,3 +1,15 @@
+"""Input/Output utilities for WEAVE IFU cube processing"""
+
+import warnings
+warnings.filterwarnings("ignore")
+
+import pandas as pd
+
+from astropy.io import fits
+from astropy.wcs import WCS
+
+
+
 def load_fits_cube(filepath, ext_image=1, ext_sensfunc=5):
     """Load FITS cube data with WCS and sensitivity calibration
     
@@ -18,7 +30,7 @@ def load_fits_cube(filepath, ext_image=1, ext_sensfunc=5):
         2D WCS object (wavelength axis dropped for spatial operations)
     sensfunc : ndarray
         1D sensitivity function for flux calibration
-    header : Header
+    header : astropy.io.fits.Header
         FITS header from the image extension
     """
     with fits.open(filepath) as hdul:
@@ -29,7 +41,7 @@ def load_fits_cube(filepath, ext_image=1, ext_sensfunc=5):
     
     wcs = w.dropaxis(2)  # Drop the wavelength axis for spatial operations
     
-    return im, w,wcs, sensfunc, header
+    return im, wcs, sensfunc, header
 
 
 def load_catalog(filepath):
@@ -42,8 +54,9 @@ def load_catalog(filepath):
     
     Returns
     -------
-    catalog : astropy.table.Table
-        Table with source data (columns: ra, dec, z_phot_mean, dered_mag_r, type, etc.)
+    catalog : pandas.DataFrame
+        DataFrame with source data (columns: ra, dec, z_phot_mean, dered_mag_r, type, etc.)
     """
-    catalog = ascii.read(filepath)
-    return catalog
+
+    return pd.read_csv(filepath)
+
