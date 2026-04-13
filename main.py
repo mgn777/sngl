@@ -41,7 +41,6 @@ stack_red, cutout_wcs_red, red_spectra= process_cube(im_red, sensfunc_red, posit
 
 
 
-
 # plot_spectra(wl_blue, extract_spectra_blue[:, 0], wl_red, extract_spectra_red[:, 0], catalog.iloc[0], catalog['z_phot_mean'][0], output_path='spectra_source_0.pdf')
 # plot_spectra(wl_blue, extract_spectra_blue[:, 1], wl_red, extract_spectra_red[:, 1], catalog.iloc[1], catalog['z_phot_mean'][1], output_path='spectra_source_1.pdf')
 
@@ -62,3 +61,5 @@ plot_stacks(stack_blue, stack_red, wcs_blue, wcs_red, catalog, aprad_px_blue,
 # Sources spécifiques
 plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
              source_indices=[172, 173], output_dir=extractpath)
+
+wl_m, flux_m, scale = merge_spectra(wl_b, flux_b, wl_r, flux_r)
