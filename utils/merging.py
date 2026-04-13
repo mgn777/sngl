@@ -68,4 +68,37 @@ def cross_correlation_shift(flux1, flux2):
     
 
 
-
+def fit_polynomial_scale(wavelength, ratio, degree=1):
+    """
+    adjust the red spectrum to match the blue spectrum by fitting a polynomial to the flux ratio as a function of wavelength.
+    
+    Parameters:
+    -----------
+    wavelength : array
+        Wavelength
+    ratio : array
+        Ratio of fluxes (blue/red) as a function of wavelength
+    degree : int
+        polynomial degree to fit (default=1 for linear)
+    
+    Returns:
+    --------
+    scale_function : function
+        Function that gives the scale factor at any wavelength
+    """
+    # exclude NaN values from the fit
+    mask = np.isfinite(ratio)
+    wl_clean = wavelength[mask]
+    ratio_clean = ratio[mask]
+    
+    if len(wl_clean) < 5:
+        return lambda x: np.median(ratio_clean)
+    
+    # polynomial fit
+    coeffs = np.polyfit(wl_clean, ratio_clean, deg=degree)
+    
+    # scale function to apply to the red spectrum
+    def scale_function(wl):
+        return np.polyval(coeffs, wl)
+    
+    return scale_function
