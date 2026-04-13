@@ -5,6 +5,7 @@ from astropy.coordinates import SkyCoord
 from astropy import units as u
 from astropy.io import fits
 import os
+import numpy as np
 
 pathstack = os.path.join('WEAVE_stacks/')
 os.makedirs(pathstack, exist_ok=True)

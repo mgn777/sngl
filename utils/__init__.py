@@ -31,6 +31,7 @@ from .io import load_fits_cube, load_catalog
 from .processing import process_cube, compute_wavelength_array, compute_aperture_radius_px
 from .extraction import save_spectra_dat, validate_spectra_dat
 from .visualisation import plot_spectra, plot_stacks
+from .merging import robust_median, merge_spectra_robust, align_spectra_by_cross_correlation, fit_wavelength_dependent_scale, validate_merge_quality, save_merged_spectrum, merge_all_spectra_robust
 
 __all__ = [
     'load_fits_cube',
@@ -42,4 +43,12 @@ __all__ = [
     'validate_spectra_dat',
     'plot_spectra',
     'plot_stacks',
+    'robust_median', 
+    'merge_spectra_robust', 
+    'align_spectra_by_cross_correlation',
+    'fit_wavelength_dependent_scale', 
+    'merge_spectra_robust',
+    'merge_all_spectra_robust',
+    'validate_merge_quality',
+    'save_merged_spectrum'
 ]
