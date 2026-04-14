@@ -6,6 +6,7 @@ from astropy import units as u
 from astropy.io import fits
 import os
 import numpy as np
+import matplotlib.pyplot as plt
 
 pathstack = os.path.join('WEAVE_stacks/')
 os.makedirs(pathstack, exist_ok=True)
@@ -54,7 +55,7 @@ newhdu = fits.PrimaryHDU(stack_red, header=newheader)
 newhdu.writeto(pathstack +'WEAVE_stack_red.fits', overwrite=True)
 
 # Seulement les sources avec r_mag < 23
-plot_stacks(stack_blue, stack_red, wcs_blue, wcs_red, catalog, aprad_px_blue,
+plot_stacks(stack_blue, stack_red, cutout_wcs_blue, cutout_wcs_red, catalog, aprad_px_blue,
             output_path=plotpath +'WEAVE_blue_red_stacks.pdf', mag_limit=23)
 
 
@@ -62,4 +63,34 @@ plot_stacks(stack_blue, stack_red, wcs_blue, wcs_red, catalog, aprad_px_blue,
 plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
              source_indices=[172, 173], output_dir=extractpath)
 
-wl_m, flux_m, scale = merge_spectra(wl_b, flux_b, wl_r, flux_r)
+# merged_spectra = []
+# for i in range(blue_spectra.shape[1]):  # i = 0, 1 for sources 172, 173
+#     wl_m, flux_m, scale = merge_spectra(
+#         wl_blue, blue_spectra[:, i],
+#         wl_red, red_spectra[:, i]
+#     )
+#     merged_spectra.append((wl_m, flux_m, scale))
+#     print(f"Source {i}: scale factor = {scale:.3f}")
+
+print(wl_blue[0], wl_blue[-1])
+print(wl_red[0], wl_red[-1])
+
+
+# Source 173 
+wl_m1, flux_m1, scale1 = merge_spectra(
+    wl_blue, blue_spectra[:, 172],
+    wl_red, red_spectra[:, 172]
+)
+
+print(wl_m1[0], wl_m1[-1])
+
+
+
+# Plot to check
+plt.figure(figsize=(12,4))
+plt.plot(wl_m1, flux_m1, 'r-', label='Source 173 merged')
+plt.xlabel('Wavelength (Å)')
+plt.ylabel('Flux')
+plt.legend()
+plt.savefig(plotpath +'merged_spectra_check.pdf')
+plt.show()

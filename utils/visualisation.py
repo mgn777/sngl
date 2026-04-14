@@ -20,8 +20,8 @@ warnings.filterwarnings("ignore")
 
 def plot_stacks(img_blue, img_red, wcs_blue, wcs_red, catalog, 
                 aperture_radius_px, output_path=None, mag_limit=None,
-                sigfac_blue=1.0, sigfac_red=0.5, 
-                circle_color='white', text_color='red', fontsize='small'):
+                sigfac_blue=0.5, sigfac_red=0.5, 
+                circle_color='white', text_color='black', fontsize='small'):
     """Plot stacked blue and red images side-by-side with source overlays
     
     Displays 2D stacks with source positions marked as circles.
@@ -98,8 +98,8 @@ def plot_stacks(img_blue, img_red, wcs_blue, wcs_red, catalog,
         print(f"Plotting all {len(sources_to_plot)} sources")
     
     # Get image boundaries for clipping
-    height_blue, width_blue = img_blue.shape
-    height_red, width_red = img_red.shape
+    xmin,xmax=0,np.shape(img_blue.data)[0]
+    ymin,ymax=0,np.shape(img_blue.data)[1]
     
     # Plot sources on both images
     for idx in range(len(sources_to_plot)):
@@ -107,25 +107,25 @@ def plot_stacks(img_blue, img_red, wcs_blue, wcs_red, catalog,
         
         ra, dec = row['ra'], row['dec']
 
-        source_pos = SkyCoord(ra=ra*u.degree, dec=dec*u.degree)
+        source_pos = SkyCoord(ra=ra, dec=dec, unit='deg',frame='icrs')
         
         # Convert to pixel coordinates for blue and red images
-        x_blue, y_blue = wcs_blue.world_to_pixel(source_pos)
-        x_red, y_red = wcs_red.world_to_pixel(source_pos)
+        pos_px_blue = wcs_blue.world_to_pixel(source_pos)
+        pos_px_red = wcs_red.world_to_pixel(source_pos)
         
         # Check if source is within blue image boundaries
-        if (0 <= x_blue < width_blue) and (0 <= y_blue < height_blue):
-            circ_blue = plt.Circle((x_blue, y_blue), aperture_radius_px, 
+        if (pos_px_blue[0]>xmin-1) & (pos_px_blue[0]<xmax+1) & (pos_px_blue[1]>ymin-1) & (pos_px_blue[1]<ymax+1):
+            circ_blue = plt.Circle(pos_px_blue, aperture_radius_px, 
                                    ls='--', color=circle_color, alpha=0.7, fill=False)
             axb.add_patch(circ_blue)
-            axb.text(x_blue, y_blue, str(idx), color=text_color, fontsize=fontsize)
+            axb.text(pos_px_blue[0], pos_px_blue[1], str(idx), color=text_color, fontsize=fontsize)
         
         # Check if source is within red image boundaries
-        if (0 <= x_red < width_red) and (0 <= y_red < height_red):
-            circ_red = plt.Circle((x_red, y_red), aperture_radius_px,
+        if (pos_px_red[0]>xmin-1) & (pos_px_red[0]<xmax+1) & (pos_px_red[1]>ymin-1) & (pos_px_red[1]<ymax+1):
+            circ_red = plt.Circle(pos_px_red, aperture_radius_px,
                                   ls='--', color=circle_color, alpha=0.7, fill=False)
             axr.add_patch(circ_red)
-            axr.text(x_red, y_red, str(idx), color=text_color, fontsize=fontsize)
+            axr.text(pos_px_red[0], pos_px_red[1], str(idx), color=text_color, fontsize=fontsize)
     
     axb.set_xlabel('Pixel X')
     axb.set_ylabel('Pixel Y')
@@ -225,6 +225,8 @@ def plot_spectra(wavelength_blue, blue_spectra, wavelength_red, red_spectra,
         
         flam_blue = blue_spectra[:, i]
         flam_red = red_spectra[:, i]
+        
+        print(flam_blue[:10], flam_red[:10])
         
         # Plot smoothed and convolved spectra
         ax0.step(wavelength_blue, sg(flam_blue, smooth_window, smooth_order),
@@ -334,4 +336,150 @@ def plot_spectra(wavelength_blue, blue_spectra, wavelength_red, red_spectra,
         plt.show()
     
 
-    
+def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir=None,
+                    redshift_fixed=None, smooth_window=7, smooth_order=3, 
+                    gaussian_kernel=5, desi_dir='WEAVE_extractions'):
+    """Plot a merged spectrum with spectral line overlays
+
+    Parameters
+    ----------
+    wavelength : ndarray
+        Wavelength array
+    flux : ndarray
+        Flux array
+    catalog : pandas.DataFrame
+        Source catalog with columns: ra, dec, dered_mag_r, type, 
+        z_phot_mean, z_phot_u68, z_phot_l68
+    source_idx : int
+        Index of the source in catalog
+    output_dir : str, optional
+        Directory to save PDF files
+    redshift_fixed : float, optional
+        Fixed redshift to use. If None, uses photometric redshift
+    smooth_window : int, default=7
+        Window size for Savitzky-Golay filter
+    smooth_order : int, default=3
+        Polynomial order for Savitzky-Golay filter
+    gaussian_kernel : int, default=5
+        Kernel width for Gaussian convolution
+    desi_dir : str, default='WEAVE_extractions'
+        Directory containing DESI spectrum files
+    """
+    from scipy.signal import savgol_filter as sg
+    from astropy.convolution import convolve, Gaussian1DKernel
+    from astropy.io import ascii
+    import matplotlib.pyplot as plt
+
+    # Define spectral lines (rest-frame)
+    galaxy_spectral_lines = {
+        "emission_lines": [
+            {"name": "Hα", "wavelength": 6563},
+            {"name": "Hβ", "wavelength": 4861},
+            {"name": "[O II]", "wavelength": 3727},
+            {"name": "[O III]", "wavelength": 5007},
+            {"name": "[N II]", "wavelength": 6584},
+            {"name": "[S II]", "wavelength": 6716},
+            {"name": "[S II]", "wavelength": 6731},
+            {"name": "Lyα", "wavelength": 1216},
+        ],
+        "absorption_lines": [
+            {"name": "Ca II K", "wavelength": 3934},
+            {"name": "Ca II H", "wavelength": 3969},
+            {"name": "G-band", "wavelength": 4304},
+            {"name": "Mg b", "wavelength": 5175},
+            {"name": "Na D", "wavelength": 5892},
+            {"name": "Hδ", "wavelength": 4102},
+        ]
+    }
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    # Plot smoothed and convolved spectra
+    flux_sg = sg(flux, smooth_window, smooth_order)
+    flux_conv = convolve(flux, Gaussian1DKernel(gaussian_kernel))
+
+    # ax.step(wavelength, flux_sg, where='mid', ls='-', alpha=0.3, c='k')
+    ax.step(wavelength, flux_conv, where='mid', ls='-', alpha=1, c='purple', linewidth=1.5)
+
+    # Overplot DESI spectrum if available
+    try:
+        desi_file = os.path.join(desi_dir, f'{source_idx}_desi_spectrum.dat')
+        sp = ascii.read(desi_file)
+        
+        # Find overlap region for scaling
+        overlap_mask = (wavelength > 5000) & (wavelength < 7000)
+        desi_overlap_mask = (sp['col1'] > 5000) & (sp['col1'] < 7000)
+        
+        if np.any(overlap_mask) and np.any(desi_overlap_mask):
+            scale = np.nanmedian(flux[overlap_mask]) / np.nanmedian(sp['col2'][desi_overlap_mask])
+            flux_desi_conv = convolve(sp['col2'], Gaussian1DKernel(3))
+            ax.step(sp['col1'], scale * flux_desi_conv, c='gray', alpha=0.6, label='DESI')
+    except Exception as e:
+        print(f'No DESI spectrum for source {source_idx}: {e}')
+
+    # Add source information as text
+    ax.plot(0, 0, ls='None', marker='None',
+            label=f'{source_idx}: RA={catalog["ra"].iloc[source_idx]:.4f} DEC={catalog["dec"].iloc[source_idx]:.4f}')
+    ax.plot(0, 0, ls='None', marker='None',
+            label=f'r={catalog["dered_mag_r"].iloc[source_idx]:.2f} mag (type={catalog["type"].iloc[source_idx]})')
+    ax.plot(0, 0, ls='None', marker='None',
+            label=f'photoz={catalog["z_phot_mean"].iloc[source_idx]:.3f} (+{catalog["z_phot_u68"].iloc[source_idx]-catalog["z_phot_mean"].iloc[source_idx]:.3f}/-{catalog["z_phot_mean"].iloc[source_idx]-catalog["z_phot_l68"].iloc[source_idx]:.3f})')
+
+    # Set y-limits
+    flux_median = np.nanmedian(flux)
+    flux_std = np.nanstd(flux)
+    ax.set_ylim(flux_median - 1.0 * flux_std, flux_median + 3.0 * flux_std)
+
+    # Set x-limits
+    ax.set_xlim(np.min(wavelength), np.max(wavelength))
+
+    # Determine redshift
+    if redshift_fixed is not None:
+        z = redshift_fixed
+    else:
+        z = catalog['z_phot_mean'].iloc[source_idx]
+
+    # Plot emission lines
+    y_min, y_max = ax.get_ylim()
+    y_text_em = y_max * 0.85
+
+    for line in galaxy_spectral_lines["emission_lines"]:
+        obs_wave = line["wavelength"] * (1 + z)
+        if np.min(wavelength) <= obs_wave <= np.max(wavelength):
+            ax.axvline(obs_wave, color="k", linestyle="--", alpha=0.7)
+            ax.text(obs_wave, y_text_em, line["name"],
+                    rotation=90, color="k", verticalalignment="bottom", fontsize=8,
+                    horizontalalignment='center')
+
+    # Plot absorption lines
+    y_text_abs = y_min + (y_max - y_min) * 0.15
+
+    for line in galaxy_spectral_lines["absorption_lines"]:
+        obs_wave = line["wavelength"] * (1 + z)
+        if np.min(wavelength) <= obs_wave <= np.max(wavelength):
+            ax.axvline(obs_wave, color="k", linestyle=":", alpha=0.7)
+            ax.text(obs_wave, y_text_abs, line["name"],
+                    rotation=90, color="k", verticalalignment="top", fontsize=8,
+                    horizontalalignment='center')
+
+    # Legend
+    ax.plot(0, 0, c='k', ls="--", label=f'z={z:.3f} Em lines')
+    ax.plot(0, 0, c='k', ls=":", label=f'z={z:.3f} Abs lines')
+
+    ax.set_ylabel(r'Flux')
+    ax.set_xlabel(r'Wavelength [Å]')
+    ax.legend(loc='upper left', fontsize=9)
+    ax.grid(True, alpha=0.3)
+
+    # Save
+    if output_dir is not None:
+        os.makedirs(output_dir, exist_ok=True)
+        save_path = os.path.join(output_dir, f'{source_idx}_merged_rmag={catalog["dered_mag_r"].iloc[source_idx]:.2f}_z={z:.3f}.pdf')
+    else:
+        save_path = f'{source_idx}_merged_rmag={catalog["dered_mag_r"].iloc[source_idx]:.2f}_z={z:.3f}.pdf'
+
+    plt.tight_layout()
+    plt.savefig(save_path)
+    print(f"Saved to: {save_path}")
+    plt.show()
+    plt.close()

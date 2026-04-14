@@ -152,3 +152,91 @@ def process_cube(im, sensfunc, position, size, wcs, catalog, aprad_px,
         return im_stack, cutout_wcs, spectra, lam_trimmed
     else:
         return im_stack, cutout_wcs, spectra
+
+
+def normalize_spectra_matrix(spectra, method='median', sigma=3.0, inplace=True):
+    """
+    Normalise une matrice de spectres (wavelength, source_index)
+    
+    Parameters:
+    -----------
+    spectra : ndarray
+        Matrice (n_wavelengths, n_sources)
+    method : str
+        'median', 'max', 'robust'
+    sigma : float
+        Seuil de rejet pour la méthode robuste (défaut: 3.0)
+    inplace : bool
+        Si True, modifie la matrice originale
+    
+    Returns:
+    --------
+    spectra_norm : ndarray
+        Spectres normalisés
+    norm_factors : ndarray
+        Facteurs de normalisation pour chaque source
+    """
+    from scipy.stats import median_abs_deviation
+    
+    n_sources = spectra.shape[1]
+    norm_factors = np.zeros(n_sources)
+    
+    if not inplace:
+        spectra_norm = spectra.copy()
+    else:
+        spectra_norm = spectra
+    
+    for i in range(n_sources):
+        spec = spectra_norm[:, i]
+        
+        # Ne garder que les valeurs finies et positives
+        valid = spec[np.isfinite(spec) & (spec > 0)]
+        
+        if len(valid) == 0:
+            # print(f"⚠️ Source {i}: aucune valeur valide trouvée, facteur = 1")
+            norm_factor = 1.0
+        else:
+            if method == 'median':
+                # Médiane simple
+                norm_factor = np.median(valid)
+                
+            elif method == 'max':
+                # Maximum
+                norm_factor = np.max(valid)
+                
+            elif method == 'robust':
+                # Méthode robuste avec MAD (Median Absolute Deviation)
+                # Étape 1: Médiane
+                median = np.median(valid)
+                
+                # Étape 2: MAD (écart absolu médian)
+                mad = np.median(np.abs(valid - median))
+                
+                # Étape 3: Conversion en sigma robuste
+                sigma_robust = mad * 1.4826
+                
+                # Étape 4: Masque des inliers (points dans ± sigma)
+                mask = np.abs(valid - median) < sigma * sigma_robust
+                
+                # Étape 5: Médiane des inliers
+                if np.any(mask):
+                    norm_factor = np.median(valid[mask])
+                else:
+                    norm_factor = median
+                    
+                print(f"   Source {i}: robuste: median={median:.3e}, MAD={mad:.3e}, "
+                      f"rejetés={len(valid)-np.sum(mask)}/{len(valid)}")
+            
+            else:
+                raise ValueError(f"Method '{method}' not recognized. Use 'median', 'max', or 'robust'")
+        
+        # Application de la normalisation
+        if norm_factor > 0 and np.isfinite(norm_factor):
+            spectra_norm[:, i] = spec / norm_factor
+            norm_factors[i] = norm_factor
+        else:
+            print(f"⚠️ Source {i}: facteur invalide ({norm_factor}), pas de normalisation")
+            spectra_norm[:, i] = spec
+            norm_factors[i] = 1.0
+    
+    return spectra_norm, norm_factors
