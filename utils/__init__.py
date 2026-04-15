@@ -28,7 +28,7 @@
 
 # Import functions from submodules
 from .io import load_fits_cube, load_catalog
-from .processing import process_cube, compute_wavelength_array, compute_aperture_radius_px, normalize_spectra_matrix
+from .processing import process_cube, compute_wavelength_array, compute_aperture_radius_px, normalize_spectra_matrix, detrend_spectrum
 from .extraction import save_spectra_dat, validate_spectra_dat
 from .visualisation import plot_spectra, plot_stacks, plot_merged_simple
 from .merging import robust_median, merge_spectra
@@ -46,5 +46,6 @@ __all__ = [
     'plot_stacks',
     'robust_median', 
     'merge_spectra', 
-    'normalize_spectra_matrix'
+    'normalize_spectra_matrix',
+    'detrend_spectrum'
 ]

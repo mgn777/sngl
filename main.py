@@ -37,13 +37,9 @@ aprad_px_blue = compute_aperture_radius_px(aprad_as, wcs_blue)
 aprad_px_red = compute_aperture_radius_px(aprad_as, wcs_red)
 
 # im, sensfunc, position, size, wcs, catalog, aprad_px, wavelength_indices=None)
-stack_blue, cutout_wcs_blue, blue_spectra = process_cube(im_blue, sensfunc_blue, position, size, wcs_blue, catalog, aprad_px_blue, source_indices=[172, 173], wavelength_indices=(0, len(wl_blue)))
-stack_red, cutout_wcs_red, red_spectra= process_cube(im_red, sensfunc_red, position, size, wcs_red, catalog, aprad_px_red, source_indices=[172, 173], wavelength_indices=(0, len(wl_red)))
+stack_blue, cutout_wcs_blue, blue_spectra = process_cube('supercubefits/supercube_npy/supercube_blue.npy', sensfunc_blue, position, size, wcs_blue, catalog, aprad_px_blue, source_indices=None, wavelength_indices=(0, len(wl_blue)))
+stack_red, cutout_wcs_red, red_spectra = process_cube('supercubefits/supercube_npy/supercube_red.npy', sensfunc_red, position, size, wcs_red, catalog, aprad_px_red, source_indices=None, wavelength_indices=(0, len(wl_red)))
 
-
-
-# plot_spectra(wl_blue, extract_spectra_blue[:, 0], wl_red, extract_spectra_red[:, 0], catalog.iloc[0], catalog['z_phot_mean'][0], output_path='spectra_source_0.pdf')
-# plot_spectra(wl_blue, extract_spectra_blue[:, 1], wl_red, extract_spectra_red[:, 1], catalog.iloc[1], catalog['z_phot_mean'][1], output_path='spectra_source_1.pdf')
 
 # save stacks as fits files with WCS info in header for display in ds9, etc.
 newheader = cutout_wcs_blue.to_header()
@@ -54,43 +50,46 @@ newheader = cutout_wcs_red.to_header()
 newhdu = fits.PrimaryHDU(stack_red, header=newheader)
 newhdu.writeto(pathstack +'WEAVE_stack_red.fits', overwrite=True)
 
-# Seulement les sources avec r_mag < 23
+
 plot_stacks(stack_blue, stack_red, cutout_wcs_blue, cutout_wcs_red, catalog, aprad_px_blue,
-            output_path=plotpath +'WEAVE_blue_red_stacks.pdf', mag_limit=23)
+            output_path=plotpath +'WEAVE_blue_red_stacks.pdf')
+
+
 
 
 # Sources spécifiques
 plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
-             source_indices=[172, 173], output_dir=extractpath)
-
-# merged_spectra = []
-# for i in range(blue_spectra.shape[1]):  # i = 0, 1 for sources 172, 173
-#     wl_m, flux_m, scale = merge_spectra(
-#         wl_blue, blue_spectra[:, i],
-#         wl_red, red_spectra[:, i]
-#     )
-#     merged_spectra.append((wl_m, flux_m, scale))
-#     print(f"Source {i}: scale factor = {scale:.3f}")
-
-print(wl_blue[0], wl_blue[-1])
-print(wl_red[0], wl_red[-1])
+             source_indices=[75,77], output_dir=extractpath)
 
 
-# Source 173 
-wl_m1, flux_m1, scale1 = merge_spectra(
-    wl_blue, blue_spectra[:, 172],
-    wl_red, red_spectra[:, 172]
-)
+# Normaliser les spectres
+blue_spectra_norm, blue_factors = normalize_spectra_matrix(blue_spectra, method='robust')
+red_spectra_norm, red_factors = normalize_spectra_matrix(red_spectra, method='robust')
 
-print(wl_m1[0], wl_m1[-1])
+# print(np.min(wl_blue), np.min(wl_red))
 
+# To loop over sources:
+for i in range(catalog.shape[0]):
+    wl_m1, flux_m1, scale1 = merge_spectra(
+        wl_blue, blue_spectra_norm[:, i],
+        wl_red, red_spectra_norm[:, i]
+    )
 
+    # Check if spectrum is valid BEFORE calling detrend
+    if np.all(~np.isfinite(flux_m1)) or np.all(flux_m1 == 0):
+        print(f"Skipping source {i}: bad spectrum (all NaN or zeros)")
+        continue
+    
+    if np.sum(~np.isfinite(flux_m1)) > len(flux_m1) * 0.5:
+        print(f"Skipping source {i}: too many NaNs")
+        continue
+    
+    # Now it's safe to call detrend
+    try:
+        flux_detrended, continuum_fit, mask = detrend_spectrum(wl_m1, flux_m1, method='iterative', degree=2)
+        plot_merged_simple(wl_m1, flux_detrended, catalog, source_idx=i, output_dir='merged_plots')
+    except ValueError as e:
+        print(f"Skipping source {i}: detrending failed - {e}")
+        continue
+    
 
-# Plot to check
-plt.figure(figsize=(12,4))
-plt.plot(wl_m1, flux_m1, 'r-', label='Source 173 merged')
-plt.xlabel('Wavelength (Å)')
-plt.ylabel('Flux')
-plt.legend()
-plt.savefig(plotpath +'merged_spectra_check.pdf')
-plt.show()

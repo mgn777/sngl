@@ -4,6 +4,8 @@ import warnings
 warnings.filterwarnings("ignore")
 
 import numpy as np
+from numpy.polynomial import Polynomial
+from scipy.signal import medfilt
 
 from astropy.nddata import Cutout2D
 from astropy import units as u
@@ -11,6 +13,9 @@ from astropy.coordinates import SkyCoord
 
 # Photometry
 from photutils.aperture import aperture_photometry, CircularAperture
+
+
+
 
 
 
@@ -233,7 +238,6 @@ def normalize_spectra_matrix(spectra, method='median', sigma=3.0, inplace=True):
     norm_factors : ndarray
         Facteurs de normalisation pour chaque source
     """
-    from scipy.stats import median_abs_deviation
     
     n_sources = spectra.shape[1]
     norm_factors = np.zeros(n_sources)
@@ -297,3 +301,270 @@ def normalize_spectra_matrix(spectra, method='median', sigma=3.0, inplace=True):
             norm_factors[i] = 1.0
     
     return spectra_norm, norm_factors
+
+
+
+
+
+
+
+def detrend_spectrum(wavelength, flux, method='iterative', degree=2, 
+                     window=None, sigma=3.0, n_iter=5, 
+                     exclude_lines=None, return_continuum=True):
+    """
+    Robust detrending of astronomical spectra
+    
+    Parameters
+    ----------
+    wavelength : ndarray
+        Wavelength array
+    flux : ndarray
+        Flux array (same length as wavelength)
+    method : str, optional
+        Detrending method:
+        - 'polynomial': Simple polynomial fit
+        - 'median': Median filter
+        - 'iterative': Iterative polynomial with sigma clipping (RECOMMENDED)
+        - 'savgol': Savitzky-Golay filter
+        - 'spline': Spline interpolation through continuum points
+    degree : int, default=2
+        Polynomial degree (for polynomial and iterative methods)
+    window : int, optional
+        Window size for median or savgol methods.
+        If None, automatically set to ~5% of spectrum length
+    sigma : float, default=3.0
+        Sigma clipping threshold (for iterative method)
+    n_iter : int, default=5
+        Number of iterations (for iterative method)
+    exclude_lines : list, optional
+        List of (wavelength_center, width) tuples to exclude from fit.
+        Example: [(4861, 50), (6563, 80)] to exclude Hβ and Hα
+    return_continuum : bool, default=True
+        If True, return continuum along with detrended flux
+    
+    Returns
+    -------
+    flux_detrended : ndarray
+        Detrended flux (continuum subtracted)
+    continuum : ndarray, optional
+        Estimated continuum (only if return_continuum=True)
+    mask : ndarray, optional
+        Mask of points used in fit (only for iterative method)
+    
+    Examples
+    --------
+    >>> # Basic usage
+    >>> flux_detrended, continuum = detrend_spectrum(wl, flux)
+    
+    >>> # With custom parameters
+    >>> flux_detrended, continuum = detrend_spectrum(
+    ...     wl, flux, method='iterative', degree=2, sigma=3.0,
+    ...     exclude_lines=[(4861, 50), (6563, 80)]
+    ... )
+    
+    >>> # Just get detrended flux
+    >>> flux_detrended = detrend_spectrum(wl, flux, return_continuum=False)
+    """
+    
+        # === CHECK FOR BAD SPECTRA ===
+    # Skip if flux is all NaN or all zeros
+    if np.all(~np.isfinite(flux)) or np.all(flux == 0):
+        print("Warning: Spectrum is all NaN or all zeros, skipping detrending")
+        if return_continuum:
+            return flux.copy(), np.zeros_like(flux)
+        return flux.copy()
+    
+    # Skip if more than 50% of flux is NaN
+    if np.sum(~np.isfinite(flux)) > len(flux) * 0.5:
+        print(f"Warning: {np.sum(~np.isfinite(flux))}/{len(flux)} NaN values, skipping detrending")
+        if return_continuum:
+            return flux.copy(), np.zeros_like(flux)
+        return flux.copy()
+    
+    
+    
+    # Convert to numpy arrays
+    wavelength = np.asarray(wavelength)
+    flux = np.asarray(flux)
+    
+    # Remove NaN values
+    valid = np.isfinite(flux)
+    if not np.all(valid):
+        wavelength = wavelength[valid]
+        flux = flux[valid]
+        print(f"Warning: Removed {np.sum(~valid)} NaN values")
+        
+    # Auto-set window size if not provided
+    if window is None:
+        window = max(51, len(flux) // 20)  # ~5% of spectrum
+        if window % 2 == 0:
+            window += 1  # Make odd
+    
+    # Create initial mask (exclude bad regions if specified)
+    mask = np.ones(len(flux), dtype=bool)
+    
+    if exclude_lines is not None:
+        for line_center, line_width in exclude_lines:
+            mask &= ~((wavelength > line_center - line_width) & 
+                      (wavelength < line_center + line_width))
+    
+    # Apply selected method
+    if method == 'polynomial':
+        # Simple polynomial fit to masked data
+        coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
+        continuum = coeffs(wavelength)
+        
+    elif method == 'median':
+        # Median filter
+        continuum = medfilt(flux, kernel_size=window)
+        # Edge handling: use smaller window near edges
+        half_win = window // 2
+        for i in range(half_win):
+            continuum[i] = np.median(flux[:i+half_win+1])
+            continuum[-i-1] = np.median(flux[-i-half_win-1:])
+            
+    elif method == 'savgol':
+        from scipy.signal import savgol_filter
+        continuum = savgol_filter(flux, window, degree)
+        
+    elif method == 'iterative':
+        # Iterative polynomial fit with sigma clipping
+        for i in range(n_iter):
+            # Fit polynomial
+            coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
+            continuum = coeffs(wavelength)
+            
+            # Calculate residuals
+            residuals = flux - continuum
+            std_resid = np.std(residuals[mask])
+            
+            # Update mask (keep points within sigma)
+            new_mask = np.abs(residuals) < sigma * std_resid
+            
+            # Also mask out the excluded lines
+            if exclude_lines is not None:
+                for line_center, line_width in exclude_lines:
+                    new_mask &= ~((wavelength > line_center - line_width) & 
+                                  (wavelength < line_center + line_width))
+            
+            # Stop if mask converged
+            if np.all(mask == new_mask):
+                break
+            mask = new_mask
+        
+        # Final fit with converged mask
+        coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
+        continuum = coeffs(wavelength)
+        
+    elif method == 'spline':
+        from scipy.interpolate import UnivariateSpline
+        
+        # Find continuum points (top percentile in sliding windows)
+        continuum_points = []
+        point_spacing = max(10, len(flux) // 100)
+        
+        for i in range(0, len(flux), point_spacing):
+            start = max(0, i - point_spacing)
+            end = min(len(flux), i + point_spacing)
+            window_flux = flux[start:end]
+            if len(window_flux) > 0:
+                # Take 90th percentile as continuum estimate
+                cont_val = np.percentile(window_flux, 90)
+                continuum_points.append((wavelength[i], cont_val))
+        
+        # Fit spline through continuum points
+        if len(continuum_points) > degree + 1:
+            wl_cont, flux_cont = zip(*continuum_points)
+            spline = UnivariateSpline(wl_cont, flux_cont, s=len(wl_cont)*0.1, k=min(3, degree))
+            continuum = spline(wavelength)
+        else:
+            # Fallback to polynomial
+            coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=min(degree, 2))
+            continuum = coeffs(wavelength)
+    
+    else:
+        raise ValueError(f"Unknown method: {method}. Choose from: "
+                         f"'polynomial', 'median', 'savgol', 'iterative', 'spline'")
+    
+    # Detrend
+    flux_detrended = flux - continuum
+    
+    # Return
+    if return_continuum:
+        return flux_detrended, continuum, mask
+    else:
+        return flux_detrended
+
+
+# # Convenience wrapper with sensible defaults for galaxy spectra
+# def detrend_galaxy_spectrum(wavelength, flux, redshift=0, method='iterative', degree=2):
+#     """
+#     Detrend a galaxy spectrum with automatic exclusion of common emission lines
+    
+#     Parameters
+#     ----------
+#     wavelength : ndarray
+#         Observed wavelength array
+#     flux : ndarray
+#         Flux array
+#     redshift : float, default=0
+#         Redshift of the galaxy (to exclude lines at observed wavelengths)
+#     method : str, default='iterative'
+#         Detrending method
+#     degree : int, default=2
+#         Polynomial degree
+    
+#     Returns
+#     -------
+#     flux_detrended : ndarray
+#         Detrended flux
+#     continuum : ndarray
+#         Estimated continuum
+#     """
+#     # Common emission lines (rest frame) to exclude
+#     emission_lines = [
+#         (3727, 30),   # [O II]
+#         (4861, 30),   # Hβ
+#         (4959, 20),   # [O III]
+#         (5007, 20),   # [O III]
+#         (6563, 50),   # Hα
+#         (6584, 20),   # [N II]
+#         (6716, 20),   # [S II]
+#         (6731, 20),   # [S II]
+#     ]
+    
+#     # Shift to observed wavelengths
+#     exclude_lines = [(line * (1 + redshift), width) for line, width in emission_lines]
+    
+#     return detrend_spectrum(wavelength, flux, method=method, degree=degree,
+#                            exclude_lines=exclude_lines, sigma=3.0, n_iter=5)
+
+
+# # Quick test function
+# if __name__ == "__main__":
+#     # Generate test spectrum
+#     wl_test = np.linspace(4000, 9000, 5000)
+    
+#     # Pseudo-continuum (smooth)
+#     continuum_true = 10 + 0.001 * (wl_test - 4000) - 1e-7 * (wl_test - 4000)**2
+    
+#     # Emission lines
+#     emission = 5 * np.exp(-(wl_test - 6563)**2 / (2*20**2))  # Hα
+#     emission += 2 * np.exp(-(wl_test - 5007)**2 / (2*15**2))  # [O III]
+#     emission += 1.5 * np.exp(-(wl_test - 4861)**2 / (2*15**2))  # Hβ
+    
+#     # Absorption lines
+#     absorption = -3 * np.exp(-(wl_test - 5175)**2 / (2*25**2))  # Mg b
+#     absorption += -2 * np.exp(-(wl_test - 4300)**2 / (2*30**2))  # G-band
+    
+#     # Noise
+#     noise = np.random.normal(0, 0.5, len(wl_test))
+    
+#     flux_test = continuum_true + emission + absorption + noise
+    
+#     # Test detrending
+#     flux_detrended, continuum_fit = detrend_spectrum(wl_test, flux_test, method='iterative', degree=2)
+    
+#     print("Detrending test completed!")
+#     print(f"Original continuum range: {continuum_true.min():.2f} - {continuum_true.max():.2f}")
+#     print(f"Fitted continuum range: {continuum_fit.min():.2f} - {continuum_fit.max():.2f}")
