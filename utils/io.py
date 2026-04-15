@@ -61,23 +61,3 @@ def load_catalog(filepath):
 
     return pd.read_csv(filepath)
 
-# def fits_to_npy(fits_path, npy_path=None):
-#     """Convert FITS cube to NPY format"""
-#     if npy_path is None:
-#         npy_path = fits_path.replace('.fits', '.npy').replace('.fit', '.npy')
-    
-#     print(f"Converting {fits_path} to {npy_path}...")
-    
-#     # Lire le FITS
-#     hdul = fits.open(fits_path)
-#     data = hdul[0].data  # Shape: (wavelength, y, x)
-#     hdul.close()
-    
-#     # Sauvegarder en NPY
-#     np.save(npy_path, data)
-    
-#     print(f"Original size: {data.nbytes / 1e9:.2f} GB")
-#     print(f"NPY file size: {np.load(npy_path).nbytes / 1e9:.2f} GB")
-    
-#     return npy_path
-

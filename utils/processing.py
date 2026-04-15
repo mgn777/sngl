@@ -56,7 +56,7 @@ def compute_aperture_radius_px(aperture_radius_as, wcs):
     return aperture_radius_px
 
 
-def process_cube(im, sensfunc, position, size, wcs, catalog, aprad_px, 
+def process_cube(im_path, sensfunc, position, size, wcs, catalog, aprad_px, 
                  lam=None, source_indices=None, wavelength_indices=None, 
                  batch_size=500):
     """
@@ -66,8 +66,8 @@ def process_cube(im, sensfunc, position, size, wcs, catalog, aprad_px,
     """
     # import mmap
     
-    # # Memory-map the cube
-    # im = np.load(im_path, mmap_mode='r')
+    # Memory-map the cube
+    im = np.load(im_path, mmap_mode='r')
     
     # Setup wavelength range
     if wavelength_indices is None:
