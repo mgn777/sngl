@@ -336,7 +336,7 @@ def plot_spectra(wavelength_blue, blue_spectra, wavelength_red, red_spectra,
         plt.show()
     
 
-def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir=None,
+def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir='WEAVE_plots/merged_plots',
                     redshift_fixed=None, smooth_window=7, smooth_order=3, 
                     gaussian_kernel=5, desi_dir='WEAVE_extractions'):
     """Plot a merged spectrum with spectral line overlays

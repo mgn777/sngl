@@ -84,3 +84,49 @@ def validate_spectra_dat(output_dir):
     
     valid_files.sort()  # Sort valid files by name
     return valid_files, excluded_files
+
+
+def save_detrended_to_dat(wavelength, flux_detrended, output_path, source_ids=None, mode='a'):
+    """
+    Sauvegarde un spectre détendu dans un fichier .dat
+    
+    Parameters
+    ----------
+    wavelength : ndarray
+        Longueurs d'onde (1D)
+    flux_detrended : ndarray
+        Spectre détendu (1D) ou matrice (n_wavelengths, n_sources)
+    output_path : str
+        Chemin du fichier de sortie
+    source_ids : list, optional
+        Identifiants des sources
+    mode : str
+        'w' pour écrire (écrase), 'a' pour ajouter (append)
+    """
+    # Vérifier si c'est un spectre 1D ou une matrice 2D
+    if flux_detrended.ndim == 1:
+        # Cas 1D : un seul spectre
+        if source_ids is None:
+            source_ids = [0]
+        
+        # Créer l'en-tête
+        header = f"# Source {source_ids[0] if isinstance(source_ids, list) else source_ids}\n"
+        header += f"# Columns: wavelength, flux_detrended\n"
+        
+        # Concaténer et sauvegarder
+        data = np.column_stack([wavelength, flux_detrended])
+        np.savetxt(output_path, data, header=header, comments='')
+        print(f"Spectrum saved to {output_path}")
+        
+    else:
+        # Cas 2D : plusieurs spectres
+        n_wavelengths, n_sources = flux_detrended.shape
+        if source_ids is None:
+            source_ids = range(n_sources)
+        
+        header = f"# n_sources={n_sources}\n"
+        header += f"# Columns: wavelength, " + ", ".join([f"source_{id}" for id in source_ids])
+        
+        data = np.column_stack([wavelength, flux_detrended])
+        np.savetxt(output_path, data, header=header, comments='')
+        print(f"Spectra saved to {output_path}")
