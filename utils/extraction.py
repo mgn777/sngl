@@ -1,6 +1,6 @@
 import warnings
 warnings.filterwarnings("ignore")
-
+import pandas as pd 
 
 import numpy as np
 import glob
@@ -130,3 +130,135 @@ def save_detrended_to_dat(wavelength, flux_detrended, output_path, source_ids=No
         data = np.column_stack([wavelength, flux_detrended])
         np.savetxt(output_path, data, header=header, comments='')
         print(f"Spectra saved to {output_path}")
+        
+        
+        
+def save_source_results(
+    src_id, z_ccf, z_ccf_err, z_lines, z_lines_err,
+    z_final, z_final_err, method_used, line_results,
+    output_dir="WEAVE_redshift_results"
+):
+    os.makedirs(output_dir, exist_ok=True)
+    outfile = os.path.join(output_dir, f"source_{src_id}_redshift_results.txt")
+
+    with open(outfile, "w") as f:
+        f.write("====================================================\n")
+        f.write(f"Source ID : {src_id}\n")
+        f.write("====================================================\n\n")
+
+        f.write("=============== FINAL REDSHIFT =====================\n")
+        f.write(f"Method used : {method_used}\n")
+        f.write(f"Final z     : {z_final:.6f} ± {z_final_err:.6f}\n\n")
+
+        f.write("================== CCF RESULTS =====================\n")
+        f.write(f"CCF z       : {z_ccf:.6f}\n")
+        f.write(f"CCF z err   : {z_ccf_err:.6f}\n\n")
+
+        if z_lines is not None:
+            f.write("================ LINE RESULTS ======================\n")
+            f.write(f"Lines z     : {z_lines:.6f}\n")
+            f.write(f"Lines z err : {z_lines_err:.6f}\n\n")
+
+        f.write("=============== INDIVIDUAL LINES ===================\n")
+        header = (
+            f"{'Line':<12} {'Rest(Å)':<10} {'Obs(Å)':<10} "
+            f"{'z':<10} {'z_err':<10} {'SNR':<8} "
+            f"{'σ_obs(km/s)':<15} {'σ_int(km/s)':<15} {'σ_int_err':<15} {'Used'}\n"
+        )
+        f.write(header)
+        f.write("-" * len(header) + "\n")
+
+        for r in line_results:
+            used  = "YES" if r.get("used", False) else "NO"
+            s_err = r.get("sigma_int_err_kms", float("nan"))
+            f.write(
+                f"{r['name']:<12} "
+                f"{r['rest_wave']:<10.1f} "
+                f"{r['obs_wave']:<10.2f} "
+                f"{r['z']:<10.5f} "
+                f"{r['z_err']:<10.5f} "
+                f"{r['snr']:<8.2f} "
+                f"{r['sigma_obs_kms']:<15.2f} "
+                f"{r['sigma_int_kms']:<15.2f} "
+                f"{s_err:<15.2f} "          # ← added sigma_int_err
+                f"{used}\n"
+            )
+
+    print(f"Saved detailed results -> {outfile}")
+
+
+def append_summary_results_v2(
+    src_id, r_mag, z_phot, 
+    z_final, z_final_err, method_used,
+    summary_file="WEAVE_redshift_results/all_redshifts_summary_v2.csv"
+):
+    os.makedirs(os.path.dirname(summary_file), exist_ok=True)
+
+    new_row = pd.DataFrame([{
+        'src_id':      src_id,
+        'r_mag':       r_mag,
+        'z_phot':      z_phot,
+        'z_final':     z_final,
+        'z_final_err': z_final_err,
+        'method':      method_used,
+    }])
+
+    if os.path.exists(summary_file):
+        df = pd.read_csv(summary_file)
+        df = df[df['src_id'] != src_id]  # drop existing row for this source
+        df = pd.concat([df, new_row], ignore_index=True)
+    else:
+        df = new_row
+
+    df = df.round({
+        'r_mag':       2,
+        'z_phot':      5,
+        'z_final':     5,
+        'z_final_err': 5,
+    })
+
+
+    df.to_csv(summary_file, index=False)
+    print(f"Updated summary file -> {summary_file}")
+    
+def append_summary_results(
+    src_id, r_mag, z_phot, z_ccf, z_ccf_err, z_lines, z_lines_err,
+    z_final, z_final_err, method_used,
+    summary_file="WEAVE_redshift_results/all_redshifts_summary.csv"
+):
+    os.makedirs(os.path.dirname(summary_file), exist_ok=True)
+
+    new_row = pd.DataFrame([{
+        'src_id':      src_id,
+        'r_mag':       r_mag,
+        'z_phot':      z_phot,
+        'z_ccf':       z_ccf,
+        'z_ccf_err':   z_ccf_err,
+        'z_lines':     z_lines,
+        'z_lines_err': z_lines_err,
+        'z_final':     z_final,
+        'z_final_err': z_final_err,
+        'method':      method_used,
+    }])
+
+    if os.path.exists(summary_file):
+        df = pd.read_csv(summary_file)
+        df = df[df['src_id'] != src_id]  # drop existing row for this source
+        df = pd.concat([df, new_row], ignore_index=True)
+    else:
+        df = new_row
+
+    df = df.round({
+        'r_mag':       2,
+        'z_phot':      5,
+        'z_ccf':       5,
+        'z_ccf_err':   5,
+        'z_lines':     5,
+        'z_lines_err': 5,
+        'z_final':     5,
+        'z_final_err': 5,
+    })
+
+
+    df.to_csv(summary_file, index=False)
+    print(f"Updated summary file -> {summary_file}")

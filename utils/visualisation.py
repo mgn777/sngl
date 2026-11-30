@@ -3,6 +3,7 @@ import warnings
 import os
 
 import numpy as np
+from scipy.optimize import curve_fit
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
@@ -102,10 +103,11 @@ def plot_stacks(img_blue, img_red, wcs_blue, wcs_red, catalog,
     ymin,ymax=0,np.shape(img_blue.data)[1]
     
     # Plot sources on both images
-    for idx in range(len(sources_to_plot)):
-        row = sources_to_plot.iloc[idx]
+    for idx, row in sources_to_plot.iterrows():
+        
         
         ra, dec = row['ra'], row['dec']
+        print(row, ra, dec)
 
         source_pos = SkyCoord(ra=ra, dec=dec, unit='deg',frame='icrs')
         
@@ -337,7 +339,7 @@ def plot_spectra(wavelength_blue, blue_spectra, wavelength_red, red_spectra,
     
 
 def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir='WEAVE_plots/merged_plots',
-                    redshift_fixed=None, smooth_window=7, smooth_order=3, 
+                    redshift_fixed=None, smooth_window=9, smooth_order=3, 
                     gaussian_kernel=5, desi_dir='WEAVE_extractions'):
     """Plot a merged spectrum with spectral line overlays
 
@@ -391,15 +393,27 @@ def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir='WEAVE_
             {"name": "Hδ", "wavelength": 4102},
         ]
     }
+    
+    # # Interpolate over NaNs before any smoothing
+    # flux = flux.copy()
+    # nan_mask = ~np.isfinite(flux)
+    # if nan_mask.any():
+    #     good = np.where(~nan_mask)[0]
+    #     if len(good) > 2:
+    #         flux[nan_mask] = np.interp(
+    #             np.where(nan_mask)[0], good, flux[good]
+    #         )
+    #     else:
+    #         flux[nan_mask] = 0.0
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
     # Plot smoothed and convolved spectra
-    flux_sg = sg(flux, smooth_window, smooth_order)
-    flux_conv = convolve(flux, Gaussian1DKernel(gaussian_kernel))
+    # flux_sg = sg(flux, smooth_window, smooth_order)
+    # flux_conv = convolve(flux, Gaussian1DKernel(gaussian_kernel))
 
-    # ax.step(wavelength, flux_sg, where='mid', ls='-', alpha=0.3, c='k')
-    ax.step(wavelength, flux_conv, where='mid', ls='-', alpha=1, c='purple', linewidth=1.5)
+    # ax.step(wavelength, flux, where='mid', ls='-', alpha=0.3, c='orange') 
+    ax.step(wavelength, flux, where='mid', ls='-', alpha=1, c='purple', linewidth=1.5)
 
     # Overplot DESI spectrum if available
     try:
@@ -428,7 +442,7 @@ def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir='WEAVE_
     # Set y-limits
     flux_median = np.nanmedian(flux)
     flux_std = np.nanstd(flux)
-    ax.set_ylim(flux_median - 1.0 * flux_std, flux_median + 3.0 * flux_std)
+    ax.set_ylim(flux_median - 3.0 * flux_std, flux_median + 3.0 * flux_std)
 
     # Set x-limits
     ax.set_xlim(np.min(wavelength), np.max(wavelength))
@@ -483,3 +497,171 @@ def plot_merged_simple(wavelength, flux, catalog, source_idx, output_dir='WEAVE_
     print(f"Saved to: {save_path}")
     plt.show()
     plt.close()
+    
+    
+    
+# ============ MODULARIZED CODE FOR LINE ANALYSIS ============
+
+def gaussian(x, amp, mean, sigma):
+    """Gaussian function for line fitting"""
+    return amp * np.exp(-(x - mean)**2 / (2 * sigma**2))
+
+
+def plot_full_spectrum_with_highlight(ax, wavelength, flux, best_line):
+    """Plot 1: Full spectrum with best line highlighted"""
+    ax.plot(wavelength, flux, 'k-', alpha=0.7, linewidth=0.8)
+    
+    window_plot = 100
+    ax.axvspan(best_line['obs_wave'] - window_plot, best_line['obs_wave'] + window_plot, 
+               alpha=0.2, color='yellow', label=f"{best_line['line_name']} region")
+    ax.axvline(best_line['obs_wave'], color='r', linestyle='--', alpha=0.7, 
+               label=f"{best_line['line_name']} at {best_line['obs_wave']:.1f}Å")
+    ax.set_xlabel('Wavelength (Å)')
+    ax.set_ylabel('Flux')
+    ax.set_title(f'Full Spectrum - Best Line: {best_line["line_name"]}')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+
+
+def plot_zoomed_line_fit(ax, wavelength, flux, best_line):
+    """Plot 2: Zoom on the best line with Gaussian fit"""
+    window_width = 50 if best_line['line_name'] in ['Hα', 'Hβ'] else 30
+    mask = (wavelength >= best_line['obs_wave'] - window_width) & \
+           (wavelength <= best_line['obs_wave'] + window_width)
+    wl_win = wavelength[mask]
+    flux_win = flux[mask]
+    
+    # Subtract continuum
+    edge_width = int(len(wl_win) * 0.2)
+    wl_left = wl_win[:edge_width]
+    flux_left = flux_win[:edge_width]
+    wl_right = wl_win[-edge_width:]
+    flux_right = flux_win[-edge_width:]
+    
+    coeffs = np.polyfit(np.concatenate([wl_left, wl_right]), 
+                       np.concatenate([flux_left, flux_right]), 1)
+    continuum = np.polyval(coeffs, wl_win)
+    flux_corrected = flux_win - continuum
+    
+    if not best_line['is_emission']:
+        flux_corrected = -flux_corrected
+    
+    try:
+        popt, _ = curve_fit(gaussian, wl_win, flux_corrected,
+                           p0=[best_line['amplitude'], best_line['obs_wave'], best_line['sigma']])
+        
+        ax.plot(wl_win, flux_win, 'k-', linewidth=1.5, label='Spectrum')
+        ax.plot(wl_win, continuum, 'g--', alpha=0.7, label='Continuum')
+        
+        if best_line['is_emission']:
+            fit_curve = continuum + gaussian(wl_win, *popt)
+        else:
+            fit_curve = continuum - gaussian(wl_win, *popt)
+        
+        ax.plot(wl_win, fit_curve, 'r-', linewidth=2, label='Gaussian fit')
+        ax.axvline(best_line['obs_wave'], color='blue', linestyle=':', alpha=0.7,
+                  label=f"Center: {best_line['obs_wave']:.2f}±{best_line['obs_wave_err']:.2f}Å")
+        
+        ax.set_xlabel('Wavelength (Å)')
+        ax.set_ylabel('Flux')
+        ax.set_title(f"{best_line['line_name']} - Best Line for Redshift Measurement\n"
+                    f"z = {best_line['z']:.6f} ± {best_line['z_err']:.6f} (SNR={best_line['snr']:.1f})")
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+    except Exception as e:
+        ax.plot(wl_win, flux_win, 'k-', linewidth=1.5)
+        ax.set_title(f"{best_line['line_name']} - Fit error: {e}")
+
+
+def plot_line_comparison(ax, df, best_line, cc_redshift):
+    """Plot 3: Comparison of all line measurements"""
+    df_sorted = df.sort_values('rest_wave')
+    y_positions = np.arange(len(df_sorted))
+    
+    ax.errorbar(df_sorted['z'], y_positions, 
+               xerr=df_sorted['z_err'], 
+               fmt='o', capsize=5, capthick=1, markersize=8,
+               color='blue', ecolor='gray', alpha=0.7)
+    
+    # Highlight the best line
+    best_idx = df_sorted[df_sorted['line_name'] == best_line['line_name']].index
+    if len(best_idx) > 0:
+        best_pos = df_sorted.index.get_loc(best_idx[0])
+        ax.errorbar(df_sorted.loc[best_idx[0], 'z'], best_pos,
+                   xerr=df_sorted.loc[best_idx[0], 'z_err'],
+                   fmt='o', capsize=5, capthick=2, markersize=12,
+                   color='red', ecolor='red', alpha=0.9, 
+                   label=f"Best: {best_line['line_name']}")
+    
+    ax.axvline(cc_redshift, color='green', linestyle='--', alpha=0.5, 
+               label=f'CC z={cc_redshift:.5f}')
+    ax.axvline(best_line['z'], color='red', linestyle=':', alpha=0.5,
+              label=f"Best line z={best_line['z']:.5f}")
+    ax.set_yticks(y_positions)
+    ax.set_yticklabels(df_sorted['line_name'])
+    ax.set_xlabel('Redshift')
+    ax.set_title('Redshift Measurements from Individual Lines')
+    ax.legend()
+    ax.grid(True, alpha=0.3, axis='x')
+
+
+def plot_uncertainty_comparison(ax, df, best_line):
+    """Plot 4: Uncertainty comparison bar chart"""
+    df_sorted = df.sort_values('z_err')
+    
+    colors = ['red' if name == best_line['line_name'] else 'steelblue' 
+              for name in df_sorted['line_name']]
+    
+    bars = ax.barh(range(len(df_sorted)), 
+                   df_sorted['z_err'] * 1000,  # Convert to 10^-3
+                   color=colors, alpha=0.7)
+    
+    ax.set_yticks(range(len(df_sorted)))
+    ax.set_yticklabels(df_sorted['line_name'])
+    ax.set_xlabel('Redshift Uncertainty (×10⁻³)')
+    ax.set_title('Uncertainty Comparison - Lower is Better')
+    ax.grid(True, alpha=0.3, axis='x')
+    
+    # Add value labels
+    for i, (bar, unc) in enumerate(zip(bars, df_sorted['z_err'])):
+        ax.text(bar.get_width() + 0.01, bar.get_y() + bar.get_height()/2,
+               f'{unc*1000:.2f}×10⁻³', va='center', fontsize=8)
+
+
+def create_analysis_plots(df, best_line, cc_redshift, wavelength, flux, src_id):
+    """
+    Create all four analysis plots
+    
+    Parameters
+    ----------
+    df : DataFrame
+        Results from analyze_all_spectral_lines
+    best_line : dict
+        Best line from get_best_line_statistics
+    cc_redshift : float
+        Cross-correlation redshift
+    wavelength, flux : ndarray
+        Spectrum data
+    src_id : int
+        Source ID for saving
+    """
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    
+    plot_full_spectrum_with_highlight(axes[0, 0], wavelength, flux, best_line)
+    plot_zoomed_line_fit(axes[0, 1], wavelength, flux, best_line)
+    plot_line_comparison(axes[1, 0], df, best_line, cc_redshift)
+    plot_uncertainty_comparison(axes[1, 1], df, best_line)
+    
+    plt.tight_layout()
+    plt.savefig(f'WEAVE_plots/redshift_plots/source_{src_id}_best_line_analysis.png', dpi=150)
+    plt.show()
+    print(f"\nPlot saved: source_{src_id}_best_line_analysis.png")
+
+
+
+
+
+
+
+
+

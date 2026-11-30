@@ -27,15 +27,17 @@
 # from matplotlib import gridspec
 
 # Import functions from submodules
-from .io import load_fits_cube, load_catalog
+from .io import load_fits_cube, load_catalog, load_detrended_spectrum
 from .processing import process_cube, compute_wavelength_array, compute_aperture_radius_px, normalize_spectra_matrix, detrend_spectrum
 from .extraction import save_spectra_dat, validate_spectra_dat, save_detrended_to_dat
-from .visualisation import plot_spectra, plot_stacks, plot_merged_simple
-from .merging import robust_median, merge_spectra
+from .visualisation import plot_spectra, plot_stacks, plot_merged_simple, create_analysis_plots
+from .merging import merge_spectra, merge_spectra_simple
+from .analysis import analyze_all_spectral_lines
 
 __all__ = [
     'load_fits_cube',
     'load_catalog',
+    'load_detrended_spectrum',
     'process_cube',
     'compute_wavelength_array',
     'compute_aperture_radius_px',
@@ -44,9 +46,14 @@ __all__ = [
     'plot_spectra',
     'plot_merged_simple',
     'plot_stacks',
+    'create_analysis_plots',
     'robust_median', 
-    'merge_spectra', 
+    'merge_spectra',
+    'merge_spectra_simple', 
     'normalize_spectra_matrix',
     'detrend_spectrum',
-    'save_detrended_to_dat'
+    'save_detrended_to_dat',
+    'analyze_all_spectral_lines',
+    'get_best_line_statistics',
+    'print_final_recommendation'
 ]
