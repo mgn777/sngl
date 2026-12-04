@@ -4,6 +4,8 @@ from utils import *
 from astropy.coordinates import SkyCoord
 from astropy import units as u
 from astropy.io import fits
+from pathlib import Path
+
 import os
 import numpy as np
 import matplotlib.pyplot as plt
@@ -20,7 +22,8 @@ spdet = os.path.join(extractpath, 'spdet/')
 os.makedirs(extractpath+'spdet/', exist_ok=True)
 conts = os.path.join(extractpath, 'conts/')
 os.makedirs(extractpath+'conts/', exist_ok=True)
-
+mer = os.path.join(extractpath, 'mer/')
+os.makedirs(extractpath+'mer/', exist_ok=True)
 
 # ============ SPECTRAL LINES ============
 GALAXY_SPECTRAL_LINES = {
@@ -168,7 +171,60 @@ plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
 #         flux_d[i]=  flux_interp[i]/ continuum_fit[i]
 #////////////////
 
+#apply the function above to the blue and red arm for plotting purposes 
 
+# row = catalog.iloc[src_id]
+# header = (
+#     f'WEAVE obj={src_id} '
+#     f'ra={row["ra"]:.5f} dec={row["dec"]:.5f} '
+#     f'rmag={row["dered_mag_r"]:.2f} photoz={z_rough:.3f} '
+#     f'scale={scale:.4f}'
+# )
+
+# save_spectrum(
+#     np.column_stack([wl, fl]),
+#     Path(mer) / f"spectra_source_{src_id}.dat",
+#     header,
+# )
+# save_spectrum(
+#     np.column_stack([wl, fl_d]),
+#     Path(spdet) / f"spectra_detrended_source_{src_id}.dat",
+#     header,
+# )
+# save_spectrum(
+#     np.column_stack([wl, cont]),
+#     Path(conts) / f"continuum_source_{src_id}.dat",
+#     f"WEAVE obj={src_id} continuum",
+# )
+
+# ##################
+# data = np.loadtxt(f'{mer}spectra_source_{src_id}.dat', comments='#')
+# data_d = np.loadtxt(f'{spdet}spectra_detrended_source_{src_id}.dat', comments='#')
+# data_c = np.loadtxt(f'{conts}continuum_source_{src_id}.dat', comments='#')
+# wl_out, flux_out = data[:,0], data[:,1]
+# cont_out = data_c[:,1] 
+
+# wl_out_d, flux_out_d = data_d[:,0], data_d[:,1]
+
+# plot_merged_simple(wl_out, flux_out,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/merged/')
+# plot_merged_simple(wl_out_d, flux_out_d,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/detrended/')
+# plot_merged_simple(wl_out, cont_out,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/continuums/')
+# #######################
+
+
+
+
+
+
+
+
+# # ============ CCF ============
+# max_peak_z, highest_idx, z_grid, correlation, top_peaks = \
+#     measure_redshift_cross_correlation(
+#         wl, flux_detrended, template_wave, template_flux_detrended,
+#         redshift_guess=z_guess, z_width=z_width, n_z=500,
+#         weights=weights, extra_zs=[z_guess]
+#     )
 
 
 #//////////////////////// to check 

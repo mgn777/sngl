@@ -1,8 +1,10 @@
 import warnings
 warnings.filterwarnings("ignore")
-import pandas as pd 
+import pandas as pd
+
 
 import numpy as np
+from pathlib import Path
 import glob
 import os
 
@@ -262,3 +264,9 @@ def append_summary_results(
 
     df.to_csv(summary_file, index=False)
     print(f"Updated summary file -> {summary_file}")
+    
+    
+def save_spectrum(data, output_path, header):
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(output_path, data, header=header)
