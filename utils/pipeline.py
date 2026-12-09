@@ -1,3 +1,11 @@
+"""Per-source WEAVE analysis and sequential or multiprocess orchestration.
+
+Cube stacking and spectrum extraction are performed once by ``main.py``.
+This module handles independent source-level merging, detrending, redshift
+estimation, and per-source output. Summary tables are updated by the parent
+process after workers finish.
+"""
+
 import numpy as np
 from .analysis import fit_ccf_peak, measure_redshift_from_lines
 from concurrent.futures import ProcessPoolExecutor
@@ -22,6 +30,7 @@ _WORKER_CONTEXT = None
 
 
 def line_type(source_type,   g, r, z, active_lines, passive_lines):
+    """Select an emission/absorption line list from morphology and colors."""
 
     # ========= COLOR GUESS (optional, depends on the structure of your file) ============
 
@@ -63,8 +72,11 @@ def final_redshift_estimation(
     bad_regions=(),
     return_details=False,
 ):
+    """Rank CCF candidates, validate them with line fits, and combine redshifts.
 
-
+    By default, return the historical six-value tuple. Set ``return_details``
+    to receive per-line and candidate diagnostics for saving and plotting.
+    """
 
     if manual_prior_override is not None:
         z_prior = manual_prior_override
@@ -252,6 +264,12 @@ def final_redshift_estimation(
 
 
 def _process_source(source_idx, context):
+    """Run merge, detrending, CCF, line validation, and outputs for one catalog row.
+
+    ``source_idx`` is the positional row index in the full catalog. ``context``
+    contains extracted spectra, wavelength grids, analysis settings, templates,
+    line lists, and output paths.
+    """
     catalog = context['catalog']
     row = catalog.iloc[source_idx]
     output_dirs = context['output_dirs']
@@ -423,11 +441,13 @@ def _process_source(source_idx, context):
 
 
 def _initialize_source_worker(context):
+    """Install read-only shared worker inputs once per process."""
     global _WORKER_CONTEXT
     _WORKER_CONTEXT = context
 
 
 def _process_source_worker(source_idx):
+    """Process one source and convert failures into per-source status records."""
     try:
         return _process_source(source_idx, _WORKER_CONTEXT)
     except Exception as exc:
@@ -439,6 +459,11 @@ def _process_source_worker(source_idx):
 
 
 def run_sources(source_indices, context, workers=1):
+    """Process selected catalog rows and update summaries in one parent process.
+
+    ``workers=1`` runs sequentially. Larger values use a process pool for the
+    independent source analyses. Results are returned in input order.
+    """
     source_indices = list(source_indices)
     if not source_indices:
         return []
