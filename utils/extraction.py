@@ -135,7 +135,7 @@ def save_detrended_to_dat(wavelength, flux_detrended, output_path, source_ids=No
         
         
         
-def save_source_results(
+def save_source_results_txt(
     src_id, z_ccf, z_ccf_err, z_lines, z_lines_err,
     z_final, z_final_err, method_used, line_results,
     output_dir="WEAVE_redshift_results"
@@ -189,7 +189,7 @@ def save_source_results(
     print(f"Saved detailed results -> {outfile}")
 
 
-def append_summary_results_v2(
+def append_summary_results_short(
     src_id, r_mag, z_phot, 
     z_final, z_final_err, method_used,
     summary_file="WEAVE_redshift_results/all_redshifts_summary_v2.csv"
@@ -223,7 +223,7 @@ def append_summary_results_v2(
     df.to_csv(summary_file, index=False)
     print(f"Updated summary file -> {summary_file}")
     
-def append_summary_results(
+def append_summary_results_long(
     src_id, r_mag, z_phot, z_ccf, z_ccf_err, z_lines, z_lines_err,
     z_final, z_final_err, method_used,
     summary_file="WEAVE_redshift_results/all_redshifts_summary.csv"

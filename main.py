@@ -1,233 +1,257 @@
 #tab = ascii.read('ls_photoz_sources_rad100as.csv')
 
-from utils import *
-from astropy.coordinates import SkyCoord
-from astropy import units as u
-from astropy.io import fits
+import argparse
+from pathlib import Path
 from pathlib import Path
 
-import os
 import numpy as np
-import matplotlib.pyplot as plt
+from astropy import units as u
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+
+from utils.io import load_catalog, load_fits_cube, load_template
+from utils.pipeline import run_sources
+from utils.processing import (
+    compute_aperture_radius_px,
+    compute_wavelength_array,
+    process_cube,
+)
+from utils.visualisation import plot_spectra, plot_stacks
 
 
-
-pathstack = os.path.join('WEAVE_stacks/')
-os.makedirs(pathstack, exist_ok=True)
-plotpath = os.path.join('WEAVE_plots/')
-os.makedirs(plotpath, exist_ok=True)
-extractpath = os.path.join('WEAVE_extractions/')
-os.makedirs(extractpath, exist_ok=True)
-spdet = os.path.join(extractpath, 'spdet/')
-os.makedirs(extractpath+'spdet/', exist_ok=True)
-conts = os.path.join(extractpath, 'conts/')
-os.makedirs(extractpath+'conts/', exist_ok=True)
-mer = os.path.join(extractpath, 'mer/')
-os.makedirs(extractpath+'mer/', exist_ok=True)
-
-# ============ SPECTRAL LINES ============
 GALAXY_SPECTRAL_LINES = {
     "emission_lines": [
-        {"name": "Hα",     "wavelength": 6563},
-        {"name": "Hβ",     "wavelength": 4861},
+        {"name": "Hα", "wavelength": 6563},
+        {"name": "Hβ", "wavelength": 4861},
         {"name": "[O II]", "wavelength": 3727},
-        {"name": "[O III]","wavelength": 5007},
+        {"name": "[O III]", "wavelength": 5007},
         {"name": "[N II]", "wavelength": 6584},
         {"name": "[S II]", "wavelength": 6716},
         {"name": "[S II]", "wavelength": 6731},
-        {"name": "Lyα",    "wavelength": 1216},
+        {"name": "Lyα", "wavelength": 1216},
     ],
     "absorption_lines": [
-        {"name": "Ca II K","wavelength": 3934},
-        {"name": "Ca II H","wavelength": 3969},
+        {"name": "Ca II K", "wavelength": 3934},
+        {"name": "Ca II H", "wavelength": 3969},
         {"name": "G-band", "wavelength": 4304},
-        {"name": "Mg b",   "wavelength": 5175},
-        {"name": "Na D",   "wavelength": 5892},
-        {"name": "Hδ",     "wavelength": 4102},
-    ]
+        {"name": "Mg b", "wavelength": 5175},
+        {"name": "Na D", "wavelength": 5892},
+        {"name": "Hδ", "wavelength": 4102},
+    ],
 }
-
 
 GALAXY_SPECTRAL_LINES_PASSIVE = {
     "emission_lines": [
         {"name": "[O II]", "wavelength": 3727},
-        {"name": "[O III]","wavelength": 5007},
+        {"name": "[O III]", "wavelength": 5007},
         {"name": "[N II]", "wavelength": 6584},
         {"name": "[S II]", "wavelength": 6716},
         {"name": "[S II]", "wavelength": 6731},
-        {"name": "Lyα",    "wavelength": 1216},
+        {"name": "Lyα", "wavelength": 1216},
     ],
     "absorption_lines": [
-        {"name": "Ca II K","wavelength": 3934},
-        {"name": "Ca II H","wavelength": 3969},
+        {"name": "Ca II K", "wavelength": 3934},
+        {"name": "Ca II H", "wavelength": 3969},
         {"name": "G-band", "wavelength": 4304},
-        {"name": "Mg b",   "wavelength": 5175},
-        {"name": "Na D",   "wavelength": 5892},
-        {"name": "Hδ",     "wavelength": 4102},
-        {"name": "Hα",     "wavelength": 6563},
-        {"name": "Hβ",     "wavelength": 4861},
-    ]
+        {"name": "Mg b", "wavelength": 5175},
+        {"name": "Na D", "wavelength": 5892},
+        {"name": "Hδ", "wavelength": 4102},
+        {"name": "Hα", "wavelength": 6563},
+        {"name": "Hβ", "wavelength": 4861},
+    ],
 }
 
-# We get the coordinates of the center image to target the objects from the supercube
-center_position = SkyCoord(109.1437778,38.3519358, unit='deg',frame='icrs') #center 
-
-# #size = u.Quantity((40., 40.), u.arcsec)
-size = u.Quantity((80., 80.), u.arcsec) # Image window size
-position = center_position # Image center
-aprad_as = 1.5 # Aperture size
+STATIC_BAD_REGIONS = [
+    (5800, 6000),
+    (5480, 5570),
+    (7585, 7700),
+]
 
 
-# Images, WCS, sensibility functions and headers are retrieved from the cubes
-im_blue, wcs_blue, sensfunc_blue, header_blue  = load_fits_cube('supercubefits/supercube_3120820.fit')
-im_red, wcs_red, sensfunc_red, header_red   = load_fits_cube('supercubefits/supercube_3120819.fit')
-
-# Loading all targets
-catalog = load_catalog('ls_photoz_sources_rad100as.csv')
-
-# Wavelegth calibration according to the fits files 
-wl_blue = compute_wavelength_array(header_blue)
-wl_red = compute_wavelength_array(header_red)
-
-# Aperture size conversion in pixels 
-aprad_px_blue = compute_aperture_radius_px(aprad_as, wcs_blue)
-aprad_px_red = compute_aperture_radius_px(aprad_as, wcs_red)
-
-# np.save('supercubefits/supercube_npy/supercube_blue.npy', fits.getdata('supercubefits/supercube_3120820.fit'))
-# np.save('supercubefits/supercube_npy/supercube_red.npy', fits.getdata('supercubefits/supercube_3120819.fit'))
-
-# im, sensfunc, position, size, wcs, catalog, aprad_px, wavelength_indices=None)
-
-# Retrieval of stacks, cutouts and spectra
-stack_blue, cutout_wcs_blue, blue_spectra = process_cube('supercubefits/supercube_npy/supercube_blue.npy', sensfunc_blue, position, size, wcs_blue, catalog, aprad_px_blue, source_indices=None, wavelength_indices=(0, len(wl_blue)))
-stack_red, cutout_wcs_red, red_spectra = process_cube('supercubefits/supercube_npy/supercube_red.npy', sensfunc_red, position, size, wcs_red, catalog, aprad_px_red, source_indices=None, wavelength_indices=(0, len(wl_red)))
-
-
-# save stacks as fits files with WCS info in header for display in ds9, etc.
-newheader = cutout_wcs_blue.to_header()
-newhdu = fits.PrimaryHDU(stack_blue, header=newheader)
-newhdu.writeto(pathstack +'WEAVE_stack_blue.fits', overwrite=True)
-
-newheader = cutout_wcs_red.to_header()
-newhdu = fits.PrimaryHDU(stack_red, header=newheader)
-newhdu.writeto(pathstack +'WEAVE_stack_red.fits', overwrite=True)
-
-# Image plot
-plot_stacks(stack_blue, stack_red, cutout_wcs_blue, cutout_wcs_red, catalog, aprad_px_blue,
-            output_path=plotpath +'WEAVE_blue_red_stacks.pdf')
-
-
-# Spectra plots (not normalized nor detrended)
-plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
-             source_indices=[75,77], output_dir=extractpath)
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Extract WEAVE spectra and estimate redshifts.")
+    parser.add_argument(
+        "--sources",
+        nargs="+",
+        type=int,
+        metavar="ID",
+        help="Catalog row indices to process. Omit to process the full catalog.",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Number of source-processing processes (default: 1).",
+    )
+    parser.add_argument(
+        "--z-width",
+        type=float,
+        default=0.2,
+        help="Half-width of the CCF redshift search around the catalog photo-z.",
+    )
+    parser.add_argument(
+        "--prior",
+        type=float,
+        default=None,
+        help="Manual redshift prior. Only valid when processing one source.",
+    )
+    parser.add_argument(
+        "--plots",
+        action="store_true",
+        help="Write the stack plot and plots for explicitly selected sources.",
+    )
+    parser.add_argument(
+        "--redshift-plots",
+        action="store_true",
+        help="Write the merged-spectrum, CCF, and line-fit diagnostics for each source.",
+    )
+    return parser.parse_args(argv)
 
 
+def main(argv=None):
+    args = parse_args(argv)
+    if args.workers < 1:
+        raise ValueError("--workers must be at least 1")
 
-# flux_b = blue_spectra[:, source_idx].copy().astype(float)
-# flux_r = red_spectra[:, source_idx].copy().astype(float)
+    project_dir = Path(__file__).resolve().parent
+    cube_dir = project_dir / "supercubefits"
+    extraction_dir = project_dir / "WEAVE_extractions"
+    stack_dir = project_dir / "WEAVE_stacks"
+    plot_dir = project_dir / "WEAVE_plots"
+    results_dir = project_dir / "WEAVE_redshift_results"
+    for directory in (extraction_dir, stack_dir, plot_dir, results_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    center = SkyCoord(109.1437778, 38.3519358, unit="deg", frame="icrs")
+    cutout_size = u.Quantity((80.0, 80.0), u.arcsec)
+    aperture_radius_arcsec = 1.5
+
+    _, wcs_blue, sensfunc_blue, header_blue = load_fits_cube(
+        cube_dir / "supercube_3120820.fit"
+    )
+    _, wcs_red, sensfunc_red, header_red = load_fits_cube(
+        cube_dir / "supercube_3120819.fit"
+    )
+    catalog = load_catalog(project_dir / "ls_photoz_sources_rad100as.csv")
+
+    source_indices = list(dict.fromkeys(args.sources or range(len(catalog))))
+    invalid_sources = [idx for idx in source_indices if idx < 0 or idx >= len(catalog)]
+    if invalid_sources:
+        raise ValueError(f"Source indices outside catalog bounds: {invalid_sources}")
+    if args.prior is not None and len(source_indices) != 1:
+        raise ValueError("--prior can only be used when selecting exactly one source")
+
+    wavelength_blue = compute_wavelength_array(header_blue)
+    wavelength_red = compute_wavelength_array(header_red)
+    aperture_blue = compute_aperture_radius_px(aperture_radius_arcsec, wcs_blue)
+    aperture_red = compute_aperture_radius_px(aperture_radius_arcsec, wcs_red)
+
+    extracted_source_indices = None if args.sources is None or args.plots else source_indices
+    process_source_indices = (
+        None
+        if extracted_source_indices is None
+        else np.asarray(extracted_source_indices, dtype=int)
+    )
+    stack_blue, cutout_wcs_blue, spectra_blue = process_cube(
+        cube_dir / "supercube_npy/supercube_blue.npy",
+        sensfunc_blue,
+        center,
+        cutout_size,
+        wcs_blue,
+        catalog,
+        aperture_blue,
+        source_indices=process_source_indices,
+        wavelength_indices=(0, len(wavelength_blue)),
+    )
+    stack_red, cutout_wcs_red, spectra_red = process_cube(
+        cube_dir / "supercube_npy/supercube_red.npy",
+        sensfunc_red,
+        center,
+        cutout_size,
+        wcs_red,
+        catalog,
+        aperture_red,
+        source_indices=process_source_indices,
+        wavelength_indices=(0, len(wavelength_red)),
+    )
+
+    fits.PrimaryHDU(stack_blue, header=cutout_wcs_blue.to_header()).writeto(
+        stack_dir / "WEAVE_stack_blue.fits", overwrite=True
+    )
+    fits.PrimaryHDU(stack_red, header=cutout_wcs_red.to_header()).writeto(
+        stack_dir / "WEAVE_stack_red.fits", overwrite=True
+    )
+
+    if args.plots:
+        plot_stacks(
+            stack_blue,
+            stack_red,
+            cutout_wcs_blue,
+            cutout_wcs_red,
+            catalog,
+            aperture_blue,
+            output_path=plot_dir / "WEAVE_blue_red_stacks.pdf",
+        )
+        if args.sources:
+            plot_spectra(
+                wavelength_blue,
+                spectra_blue,
+                wavelength_red,
+                spectra_red,
+                catalog,
+                source_indices=args.sources,
+                output_dir=extraction_dir,
+            )
+
+    template_wave, template_flux, template_display = load_template(
+        project_dir / "eMILES/Ekb1.30Zm0.96T08.0000_iTp0.00_baseFe.fits"
+    )
+    context = {
+        "blue_spectra": spectra_blue,
+        "red_spectra": spectra_red,
+        "wavelength_blue": wavelength_blue,
+        "wavelength_red": wavelength_red,
+        "catalog": catalog,
+        "spectrum_index_by_source": (
+            {idx: idx for idx in range(len(catalog))}
+            if extracted_source_indices is None
+            else {source_idx: column for column, source_idx in enumerate(extracted_source_indices)}
+        ),
+        "template_wave": template_wave,
+        "template_flux": template_flux,
+        "template_display": template_display,
+        "active_lines": GALAXY_SPECTRAL_LINES,
+        "passive_lines": GALAXY_SPECTRAL_LINES_PASSIVE,
+        "bad_regions": STATIC_BAD_REGIONS,
+        "sigma_hp": 200,
+        "outlier_sigma": 3,
+        "z_width": args.z_width,
+        "line_search_width": 0.01,
+        "n_z": 500,
+        "use_prior": True,
+        "prior_tol": 0.005,
+        "manual_prior_override": args.prior,
+        "redshift_plots": args.redshift_plots,
+        "desi_dir": extraction_dir,
+        "output_dirs": {
+            "merged": extraction_dir / "mer",
+            "detrended": extraction_dir / "spdet",
+            "continuum": extraction_dir / "conts",
+            "redshift": results_dir,
+            "plots": plot_dir,
+            "summary_long": results_dir / "all_redshifts_summary.csv",
+            "summary_short": results_dir / "all_redshifts_summary_v2.csv",
+        },
+    }
+    results = run_sources(source_indices, context, workers=args.workers)
+
+    completed = sum(result["status"] == "ok" for result in results)
+    print(f"Processed {completed}/{len(source_indices)} sources successfully.")
+    return results
 
 
-
-# # Get robust centroids
-# center_b = mad_scale(flux_b)[1]  # MAD-scaled median
-# center_r = mad_scale(flux_r)[1]  # MAD-scaled median
-# flux_offset = center_r - center_b
-
-
-
-# flux_b += flux_offset
-
-
-# wl_m, flux_m, scale = merge_spectra(
-#     wl_blue, flux_b, wl_red, flux_r
-# )
-
-#////////////////
-# # 3. High-pass filter
-# flux_interp = flux_m.copy()
-    
-#         # Fill NaNs
-# flux_interp = fill_nans(flux_interp)
-
-
-# # Mask static bad regions before continuum estimation
-# for wl_min, wl_max in STATIC_BAD_REGIONS:
-#     bad = (wl_m >= wl_min) & (wl_m <= wl_max)
-#     flux_interp[bad] = np.nanmedian(flux_interp)
-
-
-# sigma_hp   = 200
-# continuum_fit  = gaussian_filter1d(flux_interp, sigma=sigma_hp) 
-# median_itp, std_itp = np.median(flux_interp), np.std(flux_interp)
-
-# # for ccf and line detection, use same detrending but keep original resolution
-# flux_d = np.linspace(0, 1, len(flux_interp))
-# for i in range (len(flux_interp)):
-#     if np.abs((flux_interp[i]/continuum_fit[i]) - 1) > 3*(std_itp + 1) :
-#       
-#         flux_d[i] = 1.0  # replace outliers with continuum level
-#     else:
-#         
-#         flux_d[i]=  flux_interp[i]/ continuum_fit[i]
-#////////////////
-
-#apply the function above to the blue and red arm for plotting purposes 
-
-# row = catalog.iloc[src_id]
-# header = (
-#     f'WEAVE obj={src_id} '
-#     f'ra={row["ra"]:.5f} dec={row["dec"]:.5f} '
-#     f'rmag={row["dered_mag_r"]:.2f} photoz={z_rough:.3f} '
-#     f'scale={scale:.4f}'
-# )
-
-# save_spectrum(
-#     np.column_stack([wl, fl]),
-#     Path(mer) / f"spectra_source_{src_id}.dat",
-#     header,
-# )
-# save_spectrum(
-#     np.column_stack([wl, fl_d]),
-#     Path(spdet) / f"spectra_detrended_source_{src_id}.dat",
-#     header,
-# )
-# save_spectrum(
-#     np.column_stack([wl, cont]),
-#     Path(conts) / f"continuum_source_{src_id}.dat",
-#     f"WEAVE obj={src_id} continuum",
-# )
-
-# ##################
-# data = np.loadtxt(f'{mer}spectra_source_{src_id}.dat', comments='#')
-# data_d = np.loadtxt(f'{spdet}spectra_detrended_source_{src_id}.dat', comments='#')
-# data_c = np.loadtxt(f'{conts}continuum_source_{src_id}.dat', comments='#')
-# wl_out, flux_out = data[:,0], data[:,1]
-# cont_out = data_c[:,1] 
-
-# wl_out_d, flux_out_d = data_d[:,0], data_d[:,1]
-
-# plot_merged_simple(wl_out, flux_out,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/merged/')
-# plot_merged_simple(wl_out_d, flux_out_d,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/detrended/')
-# plot_merged_simple(wl_out, cont_out,   catalog, source_idx=src_id, output_dir=plotpath+'merged_plots/continuums/')
-# #######################
-
-
-
-
-
-
-
-
-# # ============ CCF ============
-# max_peak_z, highest_idx, z_grid, correlation, top_peaks = \
-#     measure_redshift_cross_correlation(
-#         wl, flux_detrended, template_wave, template_flux_detrended,
-#         redshift_guess=z_guess, z_width=z_width, n_z=500,
-#         weights=weights, extra_zs=[z_guess]
-#     )
-
-
-#//////////////////////// to check 
+if __name__ == "__main__":
+    main()
 # from multiprocessing import Pool
 # import numpy as np
 # from functools import partial
@@ -305,16 +329,3 @@ plot_spectra(wl_blue, blue_spectra, wl_red, red_spectra, catalog,
 # # Call the main function
 # best_line_result = run_line_analysis(
 #     wavelength=wl,
-#     flux=flux_conv,
-#     spectral_lines=GALAXY_SPECTRAL_LINES,
-#     z_guess=0.375,  # True redshift if known, otherwise use best_z
-#     cc_redshift=best_z,  # Cross-correlation result
-#     src_id=src_id,
-#     min_snr=2.0,
-#     max_reduced_chi2=3.0
-# )
-
-# Access the best line information if needed
-# if best_line_result:
-#     print(f"\nBest line: {best_line_result['line_name']}")
-#     print(f"Best redshift: {best_line_result['z']:.6f} ± {best_line_result['z_err']:.6f}")

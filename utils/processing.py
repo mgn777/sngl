@@ -6,6 +6,7 @@ warnings.filterwarnings("ignore")
 import numpy as np
 from numpy.polynomial import Polynomial
 from scipy.signal import medfilt
+from scipy.ndimage import gaussian_filter1d
 
 from astropy.nddata import Cutout2D
 from astropy import units as u
@@ -14,10 +15,26 @@ from astropy.coordinates import SkyCoord
 # Photometry
 from photutils.aperture import aperture_photometry, CircularAperture
 
+def fill_nans(flux):
+    """Fill NaNs with median value"""
+    flux = flux.copy()
+    nan_mask = np.isnan(flux)
+    if np.any(nan_mask):
+        flux[nan_mask] = np.nanmedian(flux)
+    return flux
 
-
-
-
+def mad_scale(flux, sigma=3):
+    """MAD scaling - returns flux with outliers clipped"""
+    median = np.nanmedian(flux)
+    mad = np.nanmedian(np.abs(flux - median)) * 1.4826
+    
+    # Create mask for inliers
+    mask = np.abs(flux - median) < sigma * mad
+    
+    # Scale factor from inliers only
+    scale_factor = np.nanmedian(flux[mask])
+    
+    return flux / scale_factor, scale_factor
 
 
 
@@ -216,281 +233,46 @@ def _extract_spectra_batched(im_calibrated, src_coords_px, aprad_px, batch_size)
     return spectra
 
 
-def normalize_spectra_matrix(spectra, method='median', sigma=3.0, inplace=True):
-    """
-    Normalise une matrice de spectres (wavelength, source_index)
+
+def offset_arm_correction(src_id, blue_spectra, red_spectra): 
     
-    Parameters:
-    -----------
-    spectra : ndarray
-        Matrice (n_wavelengths, n_sources)
-    method : str
-        'median', 'max', 'robust'
-    sigma : float
-        Seuil de rejet pour la méthode robuste (défaut: 3.0)
-    inplace : bool
-        Si True, modifie la matrice originale
+    flux_b = blue_spectra[:, src_id].copy().astype(float)
+    flux_r = red_spectra[:, src_id].copy().astype(float)
+
+    # Get robust centroids
+    center_b = mad_scale(flux_b)[1]  # MAD-scaled median
+    center_r = mad_scale(flux_r)[1]  # MAD-scaled median
+    flux_offset = center_r - center_b
+
+    flux_b += flux_offset
     
-    Returns:
-    --------
-    spectra_norm : ndarray
-        Spectres normalisés
-    norm_factors : ndarray
-        Facteurs de normalisation pour chaque source
-    """
+    return flux_b, flux_r
+
+
+def detrend_spectrum(wavelength, flux, sigma_hp=200,
+                     bad_regions=(), outlier_sigma=3):
     
-    n_sources = spectra.shape[1]
-    norm_factors = np.zeros(n_sources)
+    flux_interp = flux.copy()
     
-    if not inplace:
-        spectra_norm = spectra.copy()
-    else:
-        spectra_norm = spectra
+    flux_interp = fill_nans(flux_interp)
     
-    for i in range(n_sources):
-        spec = spectra_norm[:, i]
-        
-        # Ne garder que les valeurs finies et positives
-        valid = spec[np.isfinite(spec) & (spec > 0)]
-        
-        if len(valid) == 0:
-            # print(f"⚠️ Source {i}: aucune valeur valide trouvée, facteur = 1")
-            norm_factor = 1.0
+    # Mask static bad regions before continuum estimation
+    for wl_min, wl_max in bad_regions:
+        bad = (wavelength >= wl_min) & (wavelength <= wl_max)
+        flux_interp[bad] = np.nanmedian(flux_interp)
+
+    continuum_fit  = gaussian_filter1d(flux_interp, sigma=sigma_hp) 
+    _, std_itp = np.median(flux_interp), np.std(flux_interp)
+
+    # for ccf and line detection, use same detrending but keep original resolution
+    flux_d = np.linspace(0, 1, len(flux_interp))
+    
+    for i in range (len(flux_interp)):
+        if np.abs((flux_interp[i]/continuum_fit[i]) - 1) > outlier_sigma*(std_itp + 1) :
+            flux_d[i] = 1.0  # replace outliers with continuum level
         else:
-            if method == 'median':
-                # Médiane simple
-                norm_factor = np.median(valid)
-                
-            elif method == 'max':
-                # Maximum
-                norm_factor = np.max(valid)
-                
-            elif method == 'robust':
-                # Méthode robuste avec MAD (Median Absolute Deviation)
-                # Étape 1: Médiane
-                median = np.median(valid)
-                
-                # Étape 2: MAD (écart absolu médian)
-                mad = np.median(np.abs(valid - median))
-                
-                # Étape 3: Conversion en sigma robuste
-                sigma_robust = mad * 1.4826
-                
-                # Étape 4: Masque des inliers (points dans ± sigma)
-                mask = np.abs(valid - median) < sigma * sigma_robust
-                
-                # Étape 5: Médiane des inliers
-                if np.any(mask):
-                    norm_factor = np.median(valid[mask])
-                else:
-                    norm_factor = median
-                    
-                print(f"   Source {i}: robuste: median={median:.3e}, MAD={mad:.3e}, "
-                      f"rejetés={len(valid)-np.sum(mask)}/{len(valid)}")
+            flux_d[i]=  flux_interp[i]/ continuum_fit[i]
             
-            else:
-                raise ValueError(f"Method '{method}' not recognized. Use 'median', 'max', or 'robust'")
-        
-        # Application de la normalisation
-        if norm_factor > 0 and np.isfinite(norm_factor):
-            spectra_norm[:, i] = spec / norm_factor
-            norm_factors[i] = norm_factor
-        else:
-            print(f"⚠️ Source {i}: facteur invalide ({norm_factor}), pas de normalisation")
-            spectra_norm[:, i] = spec
-            norm_factors[i] = 1.0
-    
-    return spectra_norm, norm_factors
+    return flux_d, continuum_fit
 
 
-
-
-
-
-
-def detrend_spectrum(wavelength, flux, method='iterative', degree=2, 
-                     window=None, sigma=3.0, n_iter=5, 
-                     exclude_lines=None, return_continuum=True):
-    """
-    Robust detrending of astronomical spectra
-    
-    Parameters
-    ----------
-    wavelength : ndarray
-        Wavelength array
-    flux : ndarray
-        Flux array (same length as wavelength)
-    method : str, optional
-        Detrending method:
-        - 'polynomial': Simple polynomial fit
-        - 'median': Median filter
-        - 'iterative': Iterative polynomial with sigma clipping (RECOMMENDED)
-        - 'savgol': Savitzky-Golay filter
-        - 'spline': Spline interpolation through continuum points
-    degree : int, default=2
-        Polynomial degree (for polynomial and iterative methods)
-    window : int, optional
-        Window size for median or savgol methods.
-        If None, automatically set to ~5% of spectrum length
-    sigma : float, default=3.0
-        Sigma clipping threshold (for iterative method)
-    n_iter : int, default=5
-        Number of iterations (for iterative method)
-    exclude_lines : list, optional
-        List of (wavelength_center, width) tuples to exclude from fit.
-        Example: [(4861, 50), (6563, 80)] to exclude Hβ and Hα
-    return_continuum : bool, default=True
-        If True, return continuum along with detrended flux
-    
-    Returns
-    -------
-    flux_detrended : ndarray
-        Detrended flux (continuum subtracted)
-    continuum : ndarray, optional
-        Estimated continuum (only if return_continuum=True)
-    mask : ndarray, optional
-        Mask of points used in fit (only for iterative method)
-    
-    Examples
-    --------
-    >>> # Basic usage
-    >>> flux_detrended, continuum = detrend_spectrum(wl, flux)
-    
-    >>> # With custom parameters
-    >>> flux_detrended, continuum = detrend_spectrum(
-    ...     wl, flux, method='iterative', degree=2, sigma=3.0,
-    ...     exclude_lines=[(4861, 50), (6563, 80)]
-    ... )
-    
-    >>> # Just get detrended flux
-    >>> flux_detrended = detrend_spectrum(wl, flux, return_continuum=False)
-    """
-    
-        # === CHECK FOR BAD SPECTRA ===
-    # Skip if flux is all NaN or all zeros
-    if np.all(~np.isfinite(flux)) or np.all(flux == 0):
-        print("Warning: Spectrum is all NaN or all zeros, skipping detrending")
-        if return_continuum:
-            return flux.copy(), np.zeros_like(flux)
-        return flux.copy()
-    
-    # Skip if more than 50% of flux is NaN
-    if np.sum(~np.isfinite(flux)) > len(flux) * 0.5:
-        print(f"Warning: {np.sum(~np.isfinite(flux))}/{len(flux)} NaN values, skipping detrending")
-        if return_continuum:
-            return flux.copy(), np.zeros_like(flux)
-        return flux.copy()
-    
-    
-    
-    # Convert to numpy arrays
-    wavelength = np.asarray(wavelength)
-    flux = np.asarray(flux)
-    
-    # Remove NaN values
-    valid = np.isfinite(flux)
-    if not np.all(valid):
-        wavelength = wavelength[valid]
-        flux = flux[valid]
-        print(f"Warning: Removed {np.sum(~valid)} NaN values")
-        
-    # Auto-set window size if not provided
-    if window is None:
-        window = max(51, len(flux) // 20)  # ~5% of spectrum
-        if window % 2 == 0:
-            window += 1  # Make odd
-    
-    # Create initial mask (exclude bad regions if specified)
-    mask = np.ones(len(flux), dtype=bool)
-    
-    if exclude_lines is not None:
-        for line_center, line_width in exclude_lines:
-            mask &= ~((wavelength > line_center - line_width) & 
-                      (wavelength < line_center + line_width))
-    
-    # Apply selected method
-    if method == 'polynomial':
-        # Simple polynomial fit to masked data
-        coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
-        continuum = coeffs(wavelength)
-        
-    elif method == 'median':
-        # Median filter
-        continuum = medfilt(flux, kernel_size=window)
-        # Edge handling: use smaller window near edges
-        half_win = window // 2
-        for i in range(half_win):
-            continuum[i] = np.median(flux[:i+half_win+1])
-            continuum[-i-1] = np.median(flux[-i-half_win-1:])
-            
-    elif method == 'savgol':
-        from scipy.signal import savgol_filter
-        continuum = savgol_filter(flux, window, degree)
-        
-    elif method == 'iterative':
-        # Iterative polynomial fit with sigma clipping
-        for i in range(n_iter):
-            # Fit polynomial
-            coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
-            continuum = coeffs(wavelength)
-            
-            # Calculate residuals
-            residuals = flux - continuum
-            std_resid = np.std(residuals[mask])
-            
-            # Update mask (keep points within sigma)
-            new_mask = np.abs(residuals) < sigma * std_resid
-            
-            # Also mask out the excluded lines
-            if exclude_lines is not None:
-                for line_center, line_width in exclude_lines:
-                    new_mask &= ~((wavelength > line_center - line_width) & 
-                                  (wavelength < line_center + line_width))
-            
-            # Stop if mask converged
-            if np.all(mask == new_mask):
-                break
-            mask = new_mask
-        
-        # Final fit with converged mask
-        coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=degree)
-        continuum = coeffs(wavelength)
-        
-    elif method == 'spline':
-        from scipy.interpolate import UnivariateSpline
-        
-        # Find continuum points (top percentile in sliding windows)
-        continuum_points = []
-        point_spacing = max(10, len(flux) // 100)
-        
-        for i in range(0, len(flux), point_spacing):
-            start = max(0, i - point_spacing)
-            end = min(len(flux), i + point_spacing)
-            window_flux = flux[start:end]
-            if len(window_flux) > 0:
-                # Take 90th percentile as continuum estimate
-                cont_val = np.percentile(window_flux, 90)
-                continuum_points.append((wavelength[i], cont_val))
-        
-        # Fit spline through continuum points
-        if len(continuum_points) > degree + 1:
-            wl_cont, flux_cont = zip(*continuum_points)
-            spline = UnivariateSpline(wl_cont, flux_cont, s=len(wl_cont)*0.1, k=min(3, degree))
-            continuum = spline(wavelength)
-        else:
-            # Fallback to polynomial
-            coeffs = Polynomial.fit(wavelength[mask], flux[mask], deg=min(degree, 2))
-            continuum = coeffs(wavelength)
-    
-    else:
-        raise ValueError(f"Unknown method: {method}. Choose from: "
-                         f"'polynomial', 'median', 'savgol', 'iterative', 'spline'")
-    
-    # Detrend
-    flux_detrended = flux - continuum
-    
-    # Return
-    if return_continuum:
-        return flux_detrended, continuum, mask
-    else:
-        return flux_detrended

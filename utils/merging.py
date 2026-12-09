@@ -4,41 +4,6 @@ from scipy.signal import correlate
 "module to merge blue and red spectra"
 
 
-# def robust_median(data, sigma=3.0):
-#     """Median that ignores outliers using MAD"""
-#     data = np.array(data)
-#     median = np.median(data)
-#     mad = np.median(np.abs(data - median))
-#     sigma_robust = mad * 1.4826
-#     mask = np.abs(data - median) < sigma * sigma_robust
-#     return np.median(data[mask]), mad
-
-
-def fill_nans(flux):
-    """Fill NaNs with median value"""
-    flux = flux.copy()
-    nan_mask = np.isnan(flux)
-    if np.any(nan_mask):
-        flux[nan_mask] = np.nanmedian(flux)
-    return flux
-
-def mad_scale(flux, sigma=3):
-    """MAD scaling - returns flux with outliers clipped"""
-    median = np.nanmedian(flux)
-    mad = np.nanmedian(np.abs(flux - median)) * 1.4826
-    
-    # Create mask for inliers
-    mask = np.abs(flux - median) < sigma * mad
-    
-    # Scale factor from inliers only
-    scale_factor = np.nanmedian(flux[mask])
-    
-    return flux / scale_factor, scale_factor
-
-
-
-
-
 def merge_spectra(wl_b, flux_b, wl_r, flux_r,
                   norm_reg_b=(5200, 5480),
                   norm_reg_r=(6100, 6400),

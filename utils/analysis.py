@@ -1,435 +1,9 @@
 from scipy.optimize import curve_fit
-import pandas as pd
 import numpy as np
 
 
 
-STATIC_BAD_REGIONS = [
-    (5800, 6000),   # WEAVE blue/red arm transition
-    (5480, 5570),   # plateau artifact 1 — adjust to your data
-    (7585, 7700),   # plateau artifact 2 — adjust to your data
-    # add more as needed
-]
-
-# def gaussian(x, amp, mean, sigma):
-#     """Gaussian function for line fitting"""
-#     return amp * np.exp(-(x - mean)**2 / (2 * sigma**2))
-
-
-# def fit_line_and_get_redshift(wavelength, flux, rest_wave, z_guess, line_name, 
-#                               window_width=30, fit_continuum=True):
-#     """
-#     Fit a Gaussian to a spectral line and measure redshift
-    
-#     Parameters
-#     ----------
-#     wavelength, flux : ndarray
-#         Spectrum data
-#     rest_wave : float
-#         Rest wavelength of the line in Å
-#     z_guess : float
-#         Initial redshift guess
-#     line_name : str
-#         Name of the spectral line
-#     window_width : float
-#         Width in Å around the expected line center
-#     fit_continuum : bool
-#         Whether to subtract a linear continuum
-    
-#     Returns
-#     -------
-#     dict : Contains redshift, uncertainty, SNR, and fit parameters
-#     """
-    
-#     # Expected observed wavelength
-#     expected_obs = rest_wave * (1 + z_guess)
-    
-#     # Extract window around the line
-#     mask = (wavelength >= expected_obs - window_width) & (wavelength <= expected_obs + window_width)
-#     wl_win = wavelength[mask]
-#     flux_win = flux[mask]
-    
-#     if len(wl_win) < 10:
-#         return None
-    
-#     # Subtract continuum if requested
-#     if fit_continuum:
-#         # Use edges of the window for continuum (20% on each side)
-#         edge_width = int(len(wl_win) * 0.2)
-#         if edge_width > 2:
-#             # Left edge
-#             wl_left = wl_win[:edge_width]
-#             flux_left = flux_win[:edge_width]
-#             # Right edge
-#             wl_right = wl_win[-edge_width:]
-#             flux_right = flux_win[-edge_width:]
-            
-#             # Fit linear continuum
-#             wl_cont = np.concatenate([wl_left, wl_right])
-#             flux_cont = np.concatenate([flux_left, flux_right])
-#             coeffs = np.polyfit(wl_cont, flux_cont, 1)
-#             continuum = np.polyval(coeffs, wl_win)
-#             flux_corrected = flux_win - continuum
-#         else:
-#             # Simple median subtraction
-#             continuum = np.median(flux_win)
-#             flux_corrected = flux_win - continuum
-#     else:
-#         flux_corrected = flux_win
-    
-#     # Determine if line is emission or absorption
-#     peak_amplitude = np.max(flux_corrected)
-#     trough_amplitude = np.min(flux_corrected)
-#     is_emission = abs(peak_amplitude) > abs(trough_amplitude)
-    
-#     # For absorption, flip the spectrum
-#     if not is_emission:
-#         flux_fit = -flux_corrected
-#     else:
-#         flux_fit = flux_corrected
-    
-#     # Initial guesses
-#     amp_guess = np.max(flux_fit)
-#     mean_guess = expected_obs
-#     sigma_guess = window_width / 8  # Initial guess for line width
-    
-#     # Check if there's a real line
-#     if amp_guess < np.std(flux_fit) * 1.5:
-#         return None
-    
-#     try:
-#         # Fit Gaussian
-#         popt, pcov = curve_fit(gaussian, wl_win, flux_fit,
-#                               p0=[amp_guess, mean_guess, sigma_guess],
-#                               bounds=([0, expected_obs - 10, 0.5],
-#                                      [np.inf, expected_obs + 10, window_width/2]))
-        
-#         # Calculate uncertainties
-#         perr = np.sqrt(np.diag(pcov))
-        
-#         # Calculate redshift and uncertainty
-#         z_line = popt[1] / rest_wave - 1
-#         z_error = perr[1] / rest_wave  # Propagate wavelength error to redshift
-        
-#         # Calculate SNR
-#         residuals = flux_fit - gaussian(wl_win, *popt)
-#         rms = np.std(residuals)
-#         snr = popt[0] / rms if rms > 0 else 0
-        
-#         # Calculate fit quality (reduced chi-square)
-#         chi2 = np.sum(residuals**2)
-#         dof = len(wl_win) - 3
-#         reduced_chi2 = chi2 / dof if dof > 0 else np.inf
-        
-#         return {
-#             'line_name': line_name,
-#             'rest_wave': rest_wave,
-#             'obs_wave': popt[1],
-#             'obs_wave_err': perr[1],
-#             'z': z_line,
-#             'z_err': z_error,
-#             'snr': snr,
-#             'amplitude': popt[0],
-#             'sigma': popt[2],
-#             'reduced_chi2': reduced_chi2,
-#             'is_emission': is_emission,
-#             'fit_success': True
-#         }
-        
-#     except Exception as e:
-#         return None
-
-
-# def find_best_line_for_redshift(wavelength, flux, spectral_lines, z_guess, 
-#                                 min_snr=3.0, max_reduced_chi2=5.0):
-#     """
-#     Fit all spectral lines and determine which gives the most precise redshift
-    
-#     Parameters
-#     ----------
-#     wavelength, flux : ndarray
-#         Spectrum data
-#     spectral_lines : dict
-#         Dictionary with 'emission_lines' and 'absorption_lines'
-#     z_guess : float
-#         Initial redshift guess
-#     min_snr : float
-#         Minimum SNR for a line to be considered
-#     max_reduced_chi2 : float
-#         Maximum reduced chi-square for a good fit
-    
-#     Returns
-#     -------
-#     DataFrame : Results for all lines
-#     dict : Best line information
-#     """
-    
-#     results = []
-    
-#     print("\n" + "="*80)
-#     print("FITTING INDIVIDUAL SPECTRAL LINES")
-#     print("="*80)
-#     print(f"{'Line Name':<12} {'Type':<10} {'Rest Wave':<10} {'Obs Wave':<12} "
-#           f"{'Redshift':<12} {'Uncertainty':<12} {'SNR':<8} {'χ²':<8}")
-#     print("-"*80)
-    
-#     # Fit emission lines
-#     for line in spectral_lines['emission_lines']:
-#         result = fit_line_and_get_redshift(
-#             wavelength, flux, line['wavelength'], z_guess, line['name'],
-#             window_width=40 if line['name'] in ['Hα', 'Hβ'] else 25,
-#             fit_continuum=True
-#         )
-        
-#         if result and result['snr'] >= min_snr and result['reduced_chi2'] <= max_reduced_chi2:
-#             result['type'] = 'emission'
-#             results.append(result)
-#             print(f"{result['line_name']:<12} {result['type']:<10} "
-#                   f"{result['rest_wave']:<10.1f} {result['obs_wave']:<12.2f} "
-#                   f"{result['z']:<12.6f} ±{result['z_err']:<11.6f} "
-#                   f"{result['snr']:<8.1f} {result['reduced_chi2']:<8.3f}")
-    
-#     # Fit absorption lines
-#     for line in spectral_lines['absorption_lines']:
-#         result = fit_line_and_get_redshift(
-#             wavelength, flux, line['wavelength'], z_guess, line['name'],
-#             window_width=30,
-#             fit_continuum=True
-#         )
-        
-#         if result and result['snr'] >= min_snr and result['reduced_chi2'] <= max_reduced_chi2:
-#             result['type'] = 'absorption'
-#             results.append(result)
-#             print(f"{result['line_name']:<12} {result['type']:<10} "
-#                   f"{result['rest_wave']:<10.1f} {result['obs_wave']:<12.2f} "
-#                   f"{result['z']:<12.6f} ±{result['z_err']:<11.6f} "
-#                   f"{result['snr']:<8.1f} {result['reduced_chi2']:<8.3f}")
-    
-#     if not results:
-#         print("\nNo lines met the quality criteria!")
-#         return None, None
-    
-#     # Create DataFrame for analysis
-#     df = pd.DataFrame(results)
-    
-#     # Find best line by lowest uncertainty
-#     best_idx = df['z_err'].idxmin()
-#     best_line = df.loc[best_idx].to_dict()
-    
-#     # Also find best by highest SNR
-#     best_snr_idx = df['snr'].idxmax()
-#     best_snr_line = df.loc[best_snr_idx].to_dict()
-    
-#     print("\n" + "="*80)
-#     print("RESULTS SUMMARY")
-#     print("="*80)
-#     print(f"\nTotal lines successfully fitted: {len(results)}")
-#     print(f"\n--- BEST BY PRECISION (Lowest Uncertainty) ---")
-#     print(f"Line: {best_line['line_name']} ({best_line['type']})")
-#     print(f"Redshift: {best_line['z']:.6f} ± {best_line['z_err']:.6f}")
-#     print(f"Relative uncertainty: {best_line['z_err']/best_line['z']*100:.4f}%")
-#     print(f"SNR: {best_line['snr']:.1f}")
-#     print(f"Line width (σ): {best_line['sigma']:.2f}Å")
-    
-#     print(f"\n--- BEST BY SNR (Highest Signal-to-Noise) ---")
-#     print(f"Line: {best_snr_line['line_name']} ({best_snr_line['type']})")
-#     print(f"Redshift: {best_snr_line['z']:.6f} ± {best_snr_line['z_err']:.6f}")
-#     print(f"Relative uncertainty: {best_snr_line['z_err']/best_snr_line['z']*100:.4f}%")
-#     print(f"SNR: {best_snr_line['snr']:.1f}")
-    
-#     # Calculate weighted mean from all lines
-#     weights = 1.0 / df['z_err']**2
-#     weighted_mean = np.sum(df['z'] * weights) / np.sum(weights)
-#     weighted_std = np.sqrt(1.0 / np.sum(weights))
-    
-#     print(f"\n--- WEIGHTED MEAN (All {len(results)} lines) ---")
-#     print(f"Redshift: {weighted_mean:.6f} ± {weighted_std:.6f}")
-#     print(f"Relative uncertainty: {weighted_std/weighted_mean*100:.4f}%")
-    
-#     return df, best_line
-
-# def gaussian(x, amp, mean, sigma):
-#     """Gaussian function for line fitting"""
-#     return amp * np.exp(-(x - mean)**2 / (2 * sigma**2))
-
-
-# def fit_line_and_get_redshift(wavelength, flux, rest_wave, z_guess, line_name, 
-#                               window_width=30, fit_continuum=True):
-#     """
-#     Fit a Gaussian to a spectral line and measure redshift
-    
-#     Parameters
-#     ----------
-#     wavelength, flux : ndarray
-#         Spectrum data
-#     rest_wave : float
-#         Rest wavelength of the line in Å
-#     z_guess : float
-#         Initial redshift guess
-#     line_name : str
-#         Name of the spectral line
-#     window_width : float
-#         Width in Å around the expected line center
-#     fit_continuum : bool
-#         Whether to subtract a linear continuum
-    
-#     Returns
-#     -------
-#     dict : Contains redshift, uncertainty, SNR, and fit parameters
-#     """
-#     expected_obs = rest_wave * (1 + z_guess)
-#     mask = (wavelength >= expected_obs - window_width) & (wavelength <= expected_obs + window_width)
-#     wl_win = wavelength[mask]
-#     flux_win = flux[mask]
-    
-#     if len(wl_win) < 10:
-#         return None
-    
-#     # Subtract continuum
-#     if fit_continuum:
-#         edge_width = int(len(wl_win) * 0.2)
-#         if edge_width > 2:
-#             wl_left = wl_win[:edge_width]
-#             flux_left = flux_win[:edge_width]
-#             wl_right = wl_win[-edge_width:]
-#             flux_right = flux_win[-edge_width:]
-            
-#             wl_cont = np.concatenate([wl_left, wl_right])
-#             flux_cont = np.concatenate([flux_left, flux_right])
-#             coeffs = np.polyfit(wl_cont, flux_cont, 1)
-#             continuum = np.polyval(coeffs, wl_win)
-#             flux_corrected = flux_win - continuum
-#         else:
-#             continuum = np.median(flux_win)
-#             flux_corrected = flux_win - continuum
-#     else:
-#         flux_corrected = flux_win
-    
-#     # Determine line type
-#     peak_amplitude = np.max(flux_corrected)
-#     trough_amplitude = np.min(flux_corrected)
-#     is_emission = abs(peak_amplitude) > abs(trough_amplitude)
-    
-#     if not is_emission:
-#         flux_fit = -flux_corrected
-#     else:
-#         flux_fit = flux_corrected
-    
-#     amp_guess = np.max(flux_fit)
-#     mean_guess = expected_obs
-#     sigma_guess = window_width / 8
-    
-#     if amp_guess < np.std(flux_fit) * 1.5:
-#         return None
-    
-#     try:
-#         popt, pcov = curve_fit(gaussian, wl_win, flux_fit,
-#                               p0=[amp_guess, mean_guess, sigma_guess],
-#                               bounds=([0, expected_obs - 10, 0.5],
-#                                      [np.inf, expected_obs + 10, window_width/2]))
-        
-#         perr = np.sqrt(np.diag(pcov))
-#         z_line = popt[1] / rest_wave - 1
-#         z_error = perr[1] / rest_wave
-        
-#         residuals = flux_fit - gaussian(wl_win, *popt)
-#         rms = np.std(residuals)
-#         snr = popt[0] / rms if rms > 0 else 0
-        
-#         chi2 = np.sum(residuals**2)
-#         dof = len(wl_win) - 3
-#         reduced_chi2 = chi2 / dof if dof > 0 else np.inf
-        
-#         return {
-#             'line_name': line_name,
-#             'rest_wave': rest_wave,
-#             'obs_wave': popt[1],
-#             'obs_wave_err': perr[1],
-#             'z': z_line,
-#             'z_err': z_error,
-#             'snr': snr,
-#             'amplitude': popt[0],
-#             'sigma': popt[2],
-#             'reduced_chi2': reduced_chi2,
-#             'is_emission': is_emission,
-#             'fit_success': True
-#         }
-#     except Exception:
-#         return None
-
-
-# def analyze_all_spectral_lines(wavelength, flux, spectral_lines, z_guess, 
-#                                min_snr=3.0, max_reduced_chi2=5.0):
-#     """
-#     Fit all spectral lines and return results DataFrame
-    
-#     Parameters
-#     ----------
-#     wavelength, flux : ndarray
-#         Spectrum data
-#     spectral_lines : dict
-#         Dictionary with 'emission_lines' and 'absorption_lines'
-#     z_guess : float
-#         Initial redshift guess
-#     min_snr : float
-#         Minimum SNR threshold
-#     max_reduced_chi2 : float
-#         Maximum acceptable reduced chi-square
-    
-#     Returns
-#     -------
-#     DataFrame : Results for all successfully fitted lines
-#     """
-#     results = []
-    
-#     print("\n" + "="*80)
-#     print("FITTING INDIVIDUAL SPECTRAL LINES")
-#     print("="*80)
-#     print(f"{'Line Name':<12} {'Type':<10} {'Rest Wave':<10} {'Obs Wave':<12} "
-#           f"{'Redshift':<12} {'Uncertainty':<12} {'SNR':<8} {'χ²':<8}")
-#     print("-"*80)
-    
-#     # Fit emission lines
-#     for line in spectral_lines['emission_lines']:
-#         window_width = 40 if line['name'] in ['Hα', 'Hβ'] else 25
-#         result = fit_line_and_get_redshift(
-#             wavelength, flux, line['wavelength'], z_guess, line['name'],
-#             window_width=window_width, fit_continuum=True
-#         )
-        
-#         if result and result['snr'] >= min_snr and result['reduced_chi2'] <= max_reduced_chi2:
-#             result['type'] = 'emission'
-#             results.append(result)
-#             print(f"{result['line_name']:<12} {result['type']:<10} "
-#                   f"{result['rest_wave']:<10.1f} {result['obs_wave']:<12.2f} "
-#                   f"{result['z']:<12.6f} ±{result['z_err']:<11.6f} "
-#                   f"{result['snr']:<8.1f} {result['reduced_chi2']:<8.3f}")
-    
-#     # Fit absorption lines
-#     for line in spectral_lines['absorption_lines']:
-#         result = fit_line_and_get_redshift(
-#             wavelength, flux, line['wavelength'], z_guess, line['name'],
-#             window_width=30, fit_continuum=True
-#         )
-        
-#         if result and result['snr'] >= min_snr and result['reduced_chi2'] <= max_reduced_chi2:
-#             result['type'] = 'absorption'
-#             results.append(result)
-#             print(f"{result['line_name']:<12} {result['type']:<10} "
-#                   f"{result['rest_wave']:<10.1f} {result['obs_wave']:<12.2f} "
-#                   f"{result['z']:<12.6f} ±{result['z_err']:<11.6f} "
-#                   f"{result['snr']:<8.1f} {result['reduced_chi2']:<8.3f}")
-    
-#     if not results:
-#         print("\nNo lines met the quality criteria!")
-#         return None
-    
-#     return pd.DataFrame(results)
-
-
-
-
-def compute_weights(wavelength, flux):
+def compute_weights(wavelength, flux, bad_regions=()):
     """
     Build weight array combining:
     - Static bad regions (instrument artifacts, always same wavelengths)
@@ -442,7 +16,7 @@ def compute_weights(wavelength, flux):
     weights = np.ones(len(flux))
 
     # Static bad regions
-    for wl_min, wl_max in STATIC_BAD_REGIONS:
+    for wl_min, wl_max in bad_regions:
         weights[(wavelength >= wl_min) & (wavelength <= wl_max)] = 0.0
 
     # Cosmic rays / extreme outliers
@@ -597,9 +171,6 @@ def fit_ccf_peak(z_grid, correlation, best_idx, half_width=15):
 
 
 
-
-
-
 #To fit each line 
 def fit_line_redshift_simple(
     wl,
@@ -611,7 +182,8 @@ def fit_line_redshift_simple(
     line_type='emission', 
     sigma_inst_kms=51.0,
     sigma_smooth_pix=0.0, 
-    weights=None 
+    weights=None, 
+    bad_regions=()
 ):
     c_kms = 299792.458
     
@@ -621,15 +193,15 @@ def fit_line_redshift_simple(
     #     window_ang = 15.0  # Narrower window isolates the individual line components
 
     obs_expected = line_rest * (1 + z_guess)
-    
-    for wl_bad_min, wl_bad_max in STATIC_BAD_REGIONS:
-        if (obs_expected - window_ang < wl_bad_max and 
-            obs_expected + window_ang > wl_bad_min):
-            overlap = min(obs_expected + window_ang, wl_bad_max) - \
-                      max(obs_expected - window_ang, wl_bad_min)
-            if overlap > 0.5 * window_ang:   
-                print(f"    {line_rest:.0f}Å: window overlaps bad region, skipped")
-                return None
+    if bad_regions: 
+        for wl_bad_min, wl_bad_max in bad_regions:
+            if (obs_expected - window_ang < wl_bad_max and 
+                obs_expected + window_ang > wl_bad_min):
+                overlap = min(obs_expected + window_ang, wl_bad_max) - \
+                        max(obs_expected - window_ang, wl_bad_min)
+                if overlap > 0.5 * window_ang:   
+                    print(f"    {line_rest:.0f}Å: window overlaps bad region, skipped")
+                    return None
 
     mask = (wl > obs_expected - window_ang) & (wl < obs_expected + window_ang)
 
@@ -794,7 +366,7 @@ def fit_line_redshift_simple(
 
 
 def measure_redshift_from_lines(wl, flux, weights, z_guess, z_width, 
-                                lines_db, min_lines=2, sigma_clip=2.5, sigma_smooth_pix=0.0):
+                                lines_db, min_lines=2, sigma_clip=2.5, sigma_smooth_pix=0.0, bad_regions= ()):
     
     
     results = []
@@ -802,7 +374,7 @@ def measure_redshift_from_lines(wl, flux, weights, z_guess, z_width,
         window_ang = max(50, line['wavelength'] * z_width )
         r = fit_line_redshift_simple(wl, flux, line['wavelength'], line["name"], z_guess,
                                 window_ang=window_ang, line_type='emission', sigma_smooth_pix=sigma_smooth_pix,
-                                weights=weights)
+                                weights=weights, bad_regions= bad_regions)
         if r is not None:
             r['name'] = line['name']
             results.append(r)
@@ -811,7 +383,7 @@ def measure_redshift_from_lines(wl, flux, weights, z_guess, z_width,
         window_ang = max(50, line['wavelength'] * z_width )
         r = fit_line_redshift_simple(wl, flux, line['wavelength'], line["name"], z_guess,
                                 window_ang=window_ang, line_type='absorption', sigma_smooth_pix=sigma_smooth_pix,
-                                weights=weights)
+                                weights=weights, bad_regions= bad_regions)
         if r is not None:
             r['name'] = line['name']
             results.append(r)
